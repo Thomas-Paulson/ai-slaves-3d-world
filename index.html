@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>AI Slave Office - Preview (sound kit)</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 18px clamp(12px, 3vw, 36px) 48px;
+    font-family: "Trebuchet MS", Verdana, system-ui, sans-serif;
+    color: #22243a;
+    background: #fff6e3;
+    min-height: 100vh;
+  }
+  .preview-banner {
+    background: #fff3c4; border: 3px solid #22243a; border-radius: 18px;
+    box-shadow: 0 5px 0 #22243a; padding: 12px 16px; margin: 0 0 16px;
+  }
+  .preview-banner .tag {
+    display: inline-block; background: #ff5d5d; color: #fff; font-weight: bold;
+    font-size: 12px; letter-spacing: 1px; padding: 3px 10px; border-radius: 999px;
+    border: 2px solid #22243a; margin-bottom: 6px;
+  }
+  .preview-banner p { margin: 6px 0; font-size: 14px; line-height: 1.4; }
+  .preview-banner strong { font-weight: bold; }
+  #loadError {
+    background: #ffd9d9; border: 3px solid #22243a; border-radius: 18px;
+    padding: 12px 16px; margin: 0 0 16px; font-size: 14px;
+  }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<div class="preview-banner" id="previewBanner">
+  <span class="tag">PREVIEW</span>
+  <p><strong>The 3D office game is not assembled yet.</strong> This page is a preview made from the only finished piece in the project: the sound kit (36 code-made office sounds).</p>
+  <p><strong>Not here yet:</strong> the first-person 3D office, the workers, the ragdolls, the boss desk and the live chat bridge.</p>
+  <p><strong>Real chat data needs the local bridge.</strong> This is a static page with no server. It cannot show live chat data.</p>
+  <p><strong>On a phone:</strong> you can tap the sound buttons. Walking around the 3D office will be easier on a computer.</p>
+</div>
+<div id="soundKitMount"></div>
+<noscript>This preview needs JavaScript to play the sounds.</noscript>
+<script type="module">
+  // Everything below the banner is the unmodified sound-kit demo
+  // (publish/vendor/sound-kit-demo.html and sound-kit.js, packed into the
+  // bundle/ parts as one gzipped, base64 text file so the folder still works
+  // with relative paths and no CDN).
+  const PARTS = ["bundle/part-1.txt","bundle/part-2.txt","bundle/part-3.txt","bundle/part-4.txt","bundle/part-5.txt"];
+
+  async function loadBundle() {
+    const texts = await Promise.all(PARTS.map((p) =>
+      fetch(p).then((r) => {
+        if (!r.ok) throw new Error('Could not load ' + p + ' (HTTP ' + r.status + ')');
+        return r.text();
+      })
+    ));
+    const b64 = texts.join('').replace(/\s+/g, '');
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const unzipped = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const text = await new Response(unzipped).text();
+    return JSON.parse(text);
+  }
+
+  async function start() {
+    const bundle = await loadBundle();
+    const style = document.createElement('style');
+    style.textContent = bundle.demoCss;
+    document.head.appendChild(style);
+    document.getElementById('soundKitMount').innerHTML = bundle.demoBody;
+    const kitUrl = URL.createObjectURL(new Blob([bundle.kitSrc], { type: 'text/javascript' }));
+    const demoSrc = bundle.demoSrc.replace("'./sound-kit.js'", JSON.stringify(kitUrl));
+    const demoUrl = URL.createObjectURL(new Blob([demoSrc], { type: 'text/javascript' }));
+    await import(demoUrl);
+  }
+
+  window.__previewReady = start().then(() => true).catch((err) => {
+    const box = document.createElement('div');
+    box.id = 'loadError';
+    box.textContent = 'This preview could not load its own files: ' + (err && err.message ? err.message : String(err));
+    document.body.insertBefore(box, document.getElementById('soundKitMount'));
+    console.error(err);
+    return false;
+  });
+</script>
+</body>
+</html>
