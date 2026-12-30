@@ -11,7 +11,7 @@ export const SEAT_BACK = 0.92;
 export const MONITOR_DX = -0.08;
 export const HALL = { minX: -27.3, maxX: 27.3, minZ: -26.2, maxZ: 25.4, wallX: 28.8, backZ: -27.9, frontZ: 27.2, wallH: 5.6 };
 export const DAIS = { minX: -9, maxX: 9, minZ: -27.0, maxZ: -17.2, height: 0.38, rampHalfW: 2.5, rampEndZ: -15.85 };
-export const MAX_DEPTS = 8;
+export const MAX_DEPTS = 12;
 export const MAX_PER_DEPT = 15;
 export const MAX_WORKERS = 48;
 
@@ -23,7 +23,11 @@ const DEPT_STYLES = [
   { main: '#8c63ff', dark: '#4d2fa8', light: '#e2d8ff' },
   { main: '#45c96b', dark: '#1d7a3b', light: '#d5f8dd' },
   { main: '#f5b82e', dark: '#996a07', light: '#fff0c2' },
-  { main: '#ff6b6b', dark: '#9e2a32', light: '#ffe0e0' }
+  { main: '#ff6b6b', dark: '#9e2a32', light: '#ffe0e0' },
+  { main: '#22c1c3', dark: '#0d6b73', light: '#ccf5f5' },
+  { main: '#d977ff', dark: '#74359c', light: '#f0d8ff' },
+  { main: '#ffa94d', dark: '#9c5511', light: '#ffe8cc' },
+  { main: '#5ec8ff', dark: '#1c6b96', light: '#d6f1ff' }
 ];
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -42,9 +46,11 @@ export function computeLayout(projects) {
   const departments = [];
   const spots = [];
   const list = (Array.isArray(projects) ? projects : []).slice(0, MAX_DEPTS);
-  const rowsCount = Math.max(1, Math.ceil(list.length / 2));
+  // Up to 8 departments sit two per row. More than 8 use three narrower zones per row so desks stay roomy.
+  const perRow = list.length <= 8 ? 2 : 3;
+  const rowsCount = Math.max(1, Math.ceil(list.length / perRow));
   const depth = (32.5 - (rowsCount - 1) * 1.1) / rowsCount;
-  const zoneHalfW = 11.6;
+  const zoneHalfW = perRow === 3 ? 8.6 : 11.6;
   const zoneW = zoneHalfW * 2;
   const front0 = 17.5;
   let overflowTotal = 0;
@@ -55,9 +61,9 @@ export function computeLayout(projects) {
   }
 
   list.forEach((project, di) => {
-    const row = Math.floor(di / 2);
-    const col = di % 2;
-    const centerX = list.length === 1 ? 0 : (col === 0 ? -15.5 : 15.5);
+    const row = Math.floor(di / perRow);
+    const col = di % perRow;
+    const centerX = list.length === 1 ? 0 : (col - (perRow - 1) / 2) * (perRow === 3 ? 17.5 : 31);
     const frontZ = front0 - row * (depth + 1.1);
     const backZ = frontZ - depth;
     const centerZ = (frontZ + backZ) / 2;

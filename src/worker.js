@@ -305,7 +305,7 @@ export class Worker {
       headY = Math.sin(t * 1.25) * 0.08;
       torsoX = 0.07;
       torsoY = 1.0 + Math.abs(Math.sin(t * sp * 0.5)) * 0.009;
-    } else if (mood === 'waiting') {
+    } else if (mood === 'waiting' || mood === 'idle') {
       torsoX = 0.15;
       headX = 0.38 + Math.sin(t * 1.15) * 0.06;
       headY = 0.1;
@@ -607,7 +607,7 @@ export class Worker {
     this.applyDeskPose(mood, time);
 
     // Occasional sleepy chatter.
-    if (this.status === 'waiting' && !this.awake) {
+    if ((this.status === 'waiting' || this.status === 'idle') && !this.awake) {
       this.sayTimer -= dt;
       if (this.sayTimer <= 0) {
         this.sayTimer = 14 + Math.random() * 16;

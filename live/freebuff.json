@@ -1,0 +1,70 @@
+{
+  "updatedAt": "2026-12-30T10:41:00Z",
+  "source": "freebuff",
+  "note": "Live Freebuff chat state, read by Buffy and written here on every wake.",
+  "projects": [
+    {
+      "name": "AI slaves 3d world",
+      "chats": [
+        {"id":"c5dfec8c","title":"AI slave office game","status":"done","updated":"2026-12-30T10:41:07Z"},
+        {"id":"7afdd129","title":"Office sound kit: whip, phones, typing, lift","status":"done","updated":"2026-12-30T08:31:34Z"},
+        {"id":"08a41452","title":"Worker ragdoll kit: stylised people, hits, get-up","status":"done","updated":"2026-12-30T06:49:13Z"},
+        {"id":"f4890bfd","title":"Office building kit: elevator, phones, floors","status":"done","updated":"2026-12-30T06:20:24Z"},
+        {"id":"a56613b3","title":"AI office bridge: Freebuff, Claude, ChatGPT link","status":"done","updated":"2026-12-30T06:06:36Z"},
+        {"id":"ef32c40c","title":"Publish the office game and prove it runs","status":"done","updated":"2026-12-30T05:31:20Z"},
+        {"id":"c4e03ac4","title":"Job Sim look and Easter eggs kit","status":"done","updated":"2026-12-30T03:06:28Z"},
+        {"id":"3591ed3a","title":"Office chatter pack: worker, phone and boss lines","status":"done","updated":"2026-12-30T02:42:36Z"}
+      ]
+    },
+    {
+      "name": "RM Pocket Lua Finder",
+      "chats": [
+        {"id":"8217cafd","title":"ELRS finder sandbox: virtual field test","status":"done","updated":"2026-12-30T08:12:15Z"}
+      ]
+    },
+    {
+      "name": "Buying shit",
+      "chats": [
+        {"id":"274d0118","title":"Meteor 75 Pro II Buying Options","status":"done","updated":"2026-12-30T08:16:24Z"}
+      ]
+    },
+    {
+      "name": "fixing issues",
+      "chats": [
+        {"id":"26f8c359","title":"Slow PC Boot After August Update","status":"failed","updated":"2026-12-30T07:44:24Z"}
+      ]
+    },
+    {
+      "name": "Liftoff Music Map Text",
+      "chats": [
+        {"id":"94b1571d","title":"Lyrics in the world: 3D karaoke mod","status":"done","updated":"2026-12-30T06:47:02Z"},
+        {"id":"8d011dcc","title":"Overnight: real 3D sign letters","status":"done","updated":"2026-12-30T04:34:50Z"}
+      ]
+    },
+    {
+      "name": "Fixing the elrs rx",
+      "chats": [
+        {"id":"12f0a6da","title":"RX repair: step by step guide to read tomorrow","status":"done","updated":"2026-12-30T05:11:53Z"},
+        {"id":"d5036522","title":"Troubleshooting Dead ExpressLRS Receiver Board","status":"done","updated":"2026-12-30T02:03:45Z"}
+      ]
+    },
+    {
+      "name": "Burned Car Scan Cloud",
+      "chats": [
+        {"id":"904fd621","title":"Burnt car scan: plan for the final photoreal version","status":"done","updated":"2026-12-30T04:52:20Z"}
+      ]
+    },
+    {
+      "name": "Watch to buggy",
+      "chats": [
+        {"id":"5f40d7bf","title":"Apple Watch Access To Chat Assistant","status":"done","updated":"2026-12-30T04:50:21Z"}
+      ]
+    },
+    {
+      "name": "Wanker engine",
+      "chats": [
+        {"id":"9ffa5e1a","title":"Parametric Wankel Engine Print in Place","status":"waiting","updated":"2026-12-30T06:28:16Z"}
+      ]
+    }
+  ]
+}

@@ -1,14 +1,16 @@
 // Buffy's Office Bridge: a tiny local server that holds the live office state.
-// No dependencies. Start with: npm run bridge   (or: node bridge.mjs)
+// No dependencies. Normally started together with the game by: npm start
+// (or alone with: npm run bridge  /  node bridge.mjs)
 //
-// Endpoints (all return JSON):
-//   GET  /health                         -> bridge stats
-//   GET  /api/office                     -> projects + chats for the game
-//   POST /api/report                     -> userscript sends visible chats
-//   POST /api/message                    -> game sends a note to a worker
-//   GET  /api/outbox?site=...            -> userscript reads pending notes
-//   POST /api/outbox/:id                 -> userscript marks a note sent / pending
-//   GET  /buffy-office-bridge.user.js    -> the userscript file (for easy install)
+// Endpoints (all JSON unless noted):
+//   GET  /                  -> status page (HTML): which sites are connected
+//   GET  /health            -> bridge stats and per-site status
+//   GET  /state             -> projects + chats for the game
+//   POST /ingest            -> userscript sends the visible sidebar chats of one site
+//   POST /note              -> the game queues a note for one chat
+//   GET  /notes?site=...    -> userscript reads pending notes (optional &chatId=...)
+//   POST /note-result       -> userscript marks a note sent / failed / still pending
+//   GET  /buffy-office-bridge.user.js -> the userscript file (for easy install)
 import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -16,21 +18,22 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.BRIDGE_PORT || 4317);
+const PORT = Number(process.env.BRIDGE_PORT || 7777);
 const HOST = process.env.BRIDGE_HOST || '127.0.0.1';
 const STALE_MS = 90_000;          // A site with no report for this long leaves the office. 90 s also covers background-tab timer throttling.
-const OUTBOX_MAX_AGE_MS = 15 * 60_000;
+const NOTE_MAX_AGE_MS = 15 * 60_000;
 const BODY_LIMIT = 256 * 1024;
 
-const STATUSES = new Set(['working', 'waiting', 'done', 'failed']);
+const STATUSES = new Set(['working', 'waiting', 'done', 'failed', 'idle']);
 const SITE_LABELS = { freebuff: 'Freebuff', claude: 'Claude', chatgpt: 'ChatGPT' };
+const KNOWN_SITES = ['freebuff', 'claude', 'chatgpt'];
 const SITE_ORDER = { freebuff: 0, claude: 1, chatgpt: 2 };
 
 /** @type {Map<string, any>} */
 const sites = new Map();
 /** @type {Array<any>} */
-const outbox = [];
-const stats = { reports: 0, messages: 0, sent: 0, startedAt: Date.now() };
+const notes = [];
+const stats = { reports: 0, notesQueued: 0, notesSent: 0, startedAt: Date.now() };
 const lastLog = new Map();
 
 function logEvery(key, ms, ...args) {
@@ -67,6 +70,7 @@ function slug(value) {
 
 function safeStatus(value) {
   const s = clean(value, 16).toLowerCase();
+  if (s === 'idle') return 'idle';
   return STATUSES.has(s) ? s : 'waiting';
 }
 
@@ -109,6 +113,16 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
+function sendHtml(res, status, html) {
+  cors(res);
+  res.writeHead(status, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Length': Buffer.byteLength(html),
+    'Cache-Control': 'no-store'
+  });
+  res.end(html);
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -141,7 +155,8 @@ function readBody(req) {
   });
 }
 
-function normalizeReport(body) {
+function normalizeIngest(body) {
+  if (!body || typeof body !== 'object') throw Object.assign(new Error('Body must be a JSON object.'), { statusCode: 400 });
   const site = safeSiteKey(body.site);
   if (!site) throw Object.assign(new Error('Missing site.'), { statusCode: 400 });
   const siteLabel = clean(body.siteLabel, 40) || SITE_LABELS[site] || site;
@@ -186,7 +201,7 @@ function freshSites(now = Date.now()) {
   return [...sites.values()].filter((entry) => now - entry.updatedAt <= STALE_MS);
 }
 
-function buildOffice() {
+function buildState() {
   const now = Date.now();
   const projects = [];
   const fresh = freshSites(now).sort((a, b) => {
@@ -196,9 +211,6 @@ function buildOffice() {
   });
   for (const entry of fresh) {
     for (const project of entry.projects) {
-      for (const chat of project.chats) {
-        chat.lastMessage = chat.lastMessage || '';
-      }
       projects.push({
         id: `${entry.site}:${project.id}`,
         name: project.name,
@@ -215,43 +227,84 @@ function buildOffice() {
     updatedAt: now,
     expiresInMs: STALE_MS,
     projects,
-    pendingCount: outbox.filter((entry) => entry.status === 'pending').length
+    pendingCount: notes.filter((entry) => entry.status === 'pending').length
+  };
+}
+
+function siteStatusList(now = Date.now()) {
+  const keys = [...new Set([...KNOWN_SITES, ...sites.keys()])];
+  keys.sort((a, b) => (SITE_ORDER[a] ?? 50) - (SITE_ORDER[b] ?? 50) || a.localeCompare(b));
+  return keys.map((key) => {
+    const entry = sites.get(key);
+    const ageMs = entry ? now - entry.updatedAt : null;
+    const connected = Boolean(entry) && ageMs <= STALE_MS;
+    const projectCount = entry ? entry.projects.length : 0;
+    const chatCount = entry ? entry.projects.reduce((n, p) => n + p.chats.length, 0) : 0;
+    return {
+      site: key,
+      siteLabel: entry?.siteLabel || SITE_LABELS[key] || key,
+      connected,
+      stale: Boolean(entry) && !connected,
+      chats: chatCount,
+      projects: projectCount,
+      ageSeconds: entry ? Math.round(ageMs / 1000) : null,
+      lastReportAt: entry ? entry.updatedAt : null
+    };
+  });
+}
+
+function buildHealth() {
+  const now = Date.now();
+  const listed = siteStatusList(now);
+  return {
+    ok: true,
+    service: "Buffy's Office Bridge",
+    port: PORT,
+    now,
+    sites: listed,
+    freshSites: listed.filter((s) => s.connected),
+    staleSites: listed.filter((s) => s.stale).map((s) => s.site),
+    projects: freshSites(now).reduce((n, s) => n + s.projects.length, 0),
+    chats: freshSites(now).reduce((n, s) => n + s.projects.reduce((m, p) => m + p.chats.length, 0), 0),
+    pendingNotes: notes.filter((entry) => entry.status === 'pending').length,
+    ...stats
   };
 }
 
 function findChat(chatId) {
-  const office = buildOffice();
-  for (const project of office.projects) {
+  const state = buildState();
+  for (const project of state.projects) {
     for (const chat of project.chats) {
       if (chat.id === chatId) {
-        return { project, chat, site: sites.get(project.site) };
+        return { project, chat };
       }
     }
   }
   return null;
 }
 
-function pruneOutbox() {
+function pruneNotes() {
   const now = Date.now();
-  for (let i = outbox.length - 1; i >= 0; i--) {
-    const entry = outbox[i];
-    if (entry.status === 'pending' && now - entry.createdAt > OUTBOX_MAX_AGE_MS) {
-      outbox.splice(i, 1);
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const entry = notes[i];
+    if (entry.status === 'pending' && now - entry.createdAt > NOTE_MAX_AGE_MS) {
+      notes.splice(i, 1);
     }
   }
   let sentKept = 0;
-  for (let i = outbox.length - 1; i >= 0; i--) {
-    if (outbox[i].status === 'sent') {
+  for (let i = notes.length - 1; i >= 0; i--) {
+    if (notes[i].status === 'sent') {
       sentKept++;
-      if (sentKept > 50) outbox.splice(i, 1);
+      if (sentKept > 50) notes.splice(i, 1);
     }
   }
 }
 
-function publicOutbox(entry) {
+function publicNote(entry) {
   return {
     id: entry.id,
     site: entry.site,
+    siteLabel: entry.siteLabel,
     chatId: entry.chatId,
     chatTitle: entry.chatTitle,
     chatUrl: entry.chatUrl,
@@ -264,6 +317,94 @@ function publicOutbox(entry) {
   };
 }
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function statusPage(health) {
+  const rows = health.sites.map((s) => {
+    const state = s.connected ? 'Connected' : (s.stale ? 'Stale report' : 'Not connected');
+    const css = s.connected ? 'ok' : (s.stale ? 'warn' : 'off');
+    const age = s.ageSeconds === null ? '—' : `${s.ageSeconds} s ago`;
+    return `<tr data-site="${escapeHtml(s.site)}" data-connected="${s.connected ? '1' : '0'}">
+        <td>${escapeHtml(s.siteLabel)}</td>
+        <td class="${css}">${escapeHtml(state)}</td>
+        <td>${s.chats} chat${s.chats === 1 ? '' : 's'} in ${s.projects} project${s.projects === 1 ? '' : 's'}</td>
+        <td>${escapeHtml(age)}</td>
+      </tr>`;
+  }).join('\n');
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buffy's Office Bridge</title>
+<style>
+  body { margin: 0; padding: 28px 18px; font-family: "Trebuchet MS", Verdana, system-ui, sans-serif; background: #1f2340; color: #fff; }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 4px; color: #ffd447; }
+  p { line-height: 1.45; }
+  table { width: 100%; border-collapse: collapse; margin: 16px 0; background: #2a2f55; border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #3a4070; font-size: 14px; }
+  th { font-size: 11px; letter-spacing: 1px; text-transform: uppercase; color: #c9d4ff; }
+  tr:last-child td { border-bottom: none; }
+  .ok { color: #8dff8d; font-weight: 800; }
+  .warn { color: #ffe066; font-weight: 800; }
+  .off { color: #ff9b9b; font-weight: 800; }
+  code { background: #141731; padding: 2px 6px; border-radius: 6px; }
+  a { color: #ffd447; }
+  .foot { font-size: 13px; color: #bfc8e6; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Buffy's Office Bridge</h1>
+  <p>This page shows which AI sites have sent their sidebar chats to the 3D office. It refreshes on its own.</p>
+  <table>
+    <thead><tr><th>Site</th><th>Status</th><th>Chats at their desks</th><th>Last report</th></tr></thead>
+    <tbody id="siteRows">
+      ${rows}
+    </tbody>
+  </table>
+  <p id="summary">${health.chats} chats in ${health.projects} projects · ${health.pendingNotes} pending note${health.pendingNotes === 1 ? '' : 's'}</p>
+  <p>Game: <a href="http://localhost:3000/">http://localhost:3000/</a><br>
+     Userscript: <a href="/buffy-office-bridge.user.js">http://localhost:${PORT}/buffy-office-bridge.user.js</a><br>
+     Health (JSON): <a href="/health">http://localhost:${PORT}/health</a></p>
+  <p class="foot">A site shows <b>Connected</b> when its tab is open and the userscript has posted to <code>/ingest</code> in the last 90 seconds. No connection? Reload that site's tab and check that the userscript is enabled in Tampermonkey.</p>
+</main>
+<script>
+(function () {
+  var tbody = document.getElementById('siteRows');
+  var summary = document.getElementById('summary');
+  function labelOf(s) { return s.connected ? 'Connected' : (s.stale ? 'Stale report' : 'Not connected'); }
+  function clsOf(s) { return s.connected ? 'ok' : (s.stale ? 'warn' : 'off'); }
+  function refresh() {
+    fetch('/health', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (h) {
+      if (!h || !Array.isArray(h.sites)) return;
+      tbody.textContent = '';
+      h.sites.forEach(function (s) {
+        var tr = document.createElement('tr');
+        tr.setAttribute('data-site', s.site);
+        tr.setAttribute('data-connected', s.connected ? '1' : '0');
+        var cells = [s.siteLabel, labelOf(s), s.chats + ' chat' + (s.chats === 1 ? '' : 's') + ' in ' + s.projects + ' project' + (s.projects === 1 ? '' : 's'), s.ageSeconds === null ? '—' : s.ageSeconds + ' s ago'];
+        cells.forEach(function (text, i) {
+          var td = document.createElement('td');
+          td.textContent = text;
+          if (i === 1) td.className = clsOf(s);
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      summary.textContent = h.chats + ' chats in ' + h.projects + ' projects · ' + h.pendingNotes + ' pending note' + (h.pendingNotes === 1 ? '' : 's');
+    }).catch(function () { /* bridge stopped; keep the last table */ });
+  }
+  setInterval(refresh, 3000);
+})();
+</script>
+</body>
+</html>`;
+}
+
 async function handle(req, res) {
   cors(res);
   if (req.method === 'OPTIONS') {
@@ -274,25 +415,13 @@ async function handle(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname;
 
-  if (req.method === 'GET' && (pathname === '/' || pathname === '/health')) {
-    const office = buildOffice();
-    sendJson(res, 200, {
-      ok: true,
-      service: "Buffy's Office Bridge",
-      now: Date.now(),
-      freshSites: freshSites().map((s) => ({
-        site: s.site,
-        siteLabel: s.siteLabel,
-        projects: s.projects.length,
-        chats: s.projects.reduce((n, p) => n + p.chats.length, 0),
-        ageSeconds: Math.round((Date.now() - s.updatedAt) / 1000)
-      })),
-      staleSites: [...sites.values()].filter((s) => Date.now() - s.updatedAt > STALE_MS).map((s) => s.site),
-      projects: office.projects.length,
-      chats: office.projects.reduce((n, p) => n + p.chats.length, 0),
-      pendingNotes: office.pendingCount,
-      ...stats
-    });
+  if (req.method === 'GET' && pathname === '/') {
+    sendHtml(res, 200, statusPage(buildHealth()));
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/health') {
+    sendJson(res, 200, buildHealth());
     return;
   }
 
@@ -312,26 +441,27 @@ async function handle(req, res) {
     return;
   }
 
-  if (req.method === 'GET' && pathname === '/api/office') {
-    sendJson(res, 200, buildOffice());
+  if (req.method === 'GET' && pathname === '/state') {
+    sendJson(res, 200, buildState());
     return;
   }
 
-  if (req.method === 'GET' && pathname === '/api/outbox') {
+  if (req.method === 'GET' && pathname === '/notes') {
     const site = safeSiteKey(url.searchParams.get('site') || '');
-    pruneOutbox();
-    const entries = outbox
-      .filter((entry) => entry.status === 'pending' && (!site || entry.site === site))
+    const chatId = clean(url.searchParams.get('chatId') || '', 40);
+    pruneNotes();
+    const pending = notes
+      .filter((entry) => entry.status === 'pending' && (!site || entry.site === site) && (!chatId || entry.chatId === chatId))
       .sort((a, b) => a.createdAt - b.createdAt)
       .slice(0, 12)
-      .map(publicOutbox);
-    sendJson(res, 200, { ok: true, entries });
+      .map(publicNote);
+    sendJson(res, 200, { ok: true, notes: pending });
     return;
   }
 
-  if (req.method === 'POST' && pathname === '/api/report') {
+  if (req.method === 'POST' && pathname === '/ingest') {
     const body = await readBody(req);
-    const entry = normalizeReport(body);
+    const entry = normalizeIngest(body);
     sites.set(entry.site, entry);
     stats.reports++;
     logEvery(
@@ -349,7 +479,7 @@ async function handle(req, res) {
     return;
   }
 
-  if (req.method === 'POST' && pathname === '/api/message') {
+  if (req.method === 'POST' && pathname === '/note') {
     const body = await readBody(req);
     const chatId = clean(body.chatId, 40);
     const text = multiLine(body.text, 500);
@@ -366,11 +496,11 @@ async function handle(req, res) {
       sendJson(res, 404, { ok: false, error: 'That chat is not at its desk right now. Wait for the next report.' });
       return;
     }
-    const duplicate = outbox.find(
+    const duplicate = notes.find(
       (entry) => entry.status === 'pending' && entry.chatId === chatId && entry.text === text
     );
     if (duplicate) {
-      sendJson(res, 200, { ok: true, entry: publicOutbox(duplicate), duplicate: true });
+      sendJson(res, 200, { ok: true, note: publicNote(duplicate), duplicate: true });
       return;
     }
     const entry = {
@@ -387,40 +517,40 @@ async function handle(req, res) {
       attempts: 0,
       lastError: ''
     };
-    outbox.push(entry);
-    stats.messages++;
-    pruneOutbox();
+    notes.push(entry);
+    stats.notesQueued++;
+    pruneNotes();
     console.log(`[bridge] Note queued for "${entry.chatTitle}" on ${entry.siteLabel}: ${text.slice(0, 80)}`);
-    sendJson(res, 201, { ok: true, entry: publicOutbox(entry) });
+    sendJson(res, 201, { ok: true, note: publicNote(entry) });
     return;
   }
 
-  const outboxMatch = pathname.match(/^\/api\/outbox\/([a-zA-Z0-9-]+)$/);
-  if (req.method === 'POST' && outboxMatch) {
+  if (req.method === 'POST' && pathname === '/note-result') {
     const body = await readBody(req);
-    const entry = outbox.find((item) => item.id === outboxMatch[1]);
+    const id = clean(body.id || body.noteId, 64);
+    const entry = notes.find((item) => item.id === id);
     if (!entry) {
       sendJson(res, 404, { ok: false, error: 'Note not found.' });
       return;
     }
     const status = clean(body.status, 12).toLowerCase();
     if (status === 'sent') {
-      if (entry.status !== 'sent') stats.sent++;
+      if (entry.status !== 'sent') stats.notesSent++;
       entry.status = 'sent';
       entry.sentAt = Date.now();
       entry.lastError = '';
       console.log(`[bridge] Note delivered to "${entry.chatTitle}" on ${entry.site}: ${entry.text.slice(0, 80)}`);
-    } else if (status === 'pending') {
+    } else if (status === 'pending' || status === 'failed') {
       entry.status = 'pending';
       entry.attempts = (entry.attempts || 0) + 1;
-      entry.lastError = clean(body.error, 220);
+      entry.lastError = clean(body.error, 220) || (status === 'failed' ? 'Delivery failed.' : '');
       entry.lastAttemptAt = Date.now();
       logEvery(`note-fail:${entry.id}`, 10_000, `[bridge] Note for "${entry.chatTitle}" is still pending: ${entry.lastError || 'not attempted yet'}`);
     } else {
-      sendJson(res, 400, { ok: false, error: 'status must be sent or pending.' });
+      sendJson(res, 400, { ok: false, error: 'status must be sent, failed or pending.' });
       return;
     }
-    sendJson(res, 200, { ok: true, entry: publicOutbox(entry) });
+    sendJson(res, 200, { ok: true, note: publicNote(entry) });
     return;
   }
 
@@ -441,7 +571,7 @@ const server = http.createServer((req, res) => {
 
 server.on('error', (err) => {
   if (err && err.code === 'EADDRINUSE') {
-    console.error(`[bridge] Port ${PORT} is busy. Another bridge may already be running.`);
+    console.error(`[bridge] Port ${PORT} is busy. Close the other game or bridge window and run "npm start" again.`);
   } else {
     console.error('[bridge] Failed to start:', err);
   }
@@ -450,18 +580,13 @@ server.on('error', (err) => {
 
 server.listen(PORT, HOST, () => {
   console.log('');
-  console.log("  Buffy's Office Bridge is listening.");
-  console.log(`  Address for the userscript:  http://localhost:${PORT}`);
-  console.log('');
-  console.log(`  Userscript file:  http://localhost:${PORT}/buffy-office-bridge.user.js`);
-  console.log('  Or install the local file:  userscript/buffy-office-bridge.user.js');
-  console.log('');
-  console.log('  Open the game with:  npm start   ->  http://localhost:3000');
-  console.log('  Press Ctrl+C here to stop the bridge.');
+  console.log("  Buffy's Office Bridge is listening on port " + PORT + '.');
+  console.log(`  Status page:     http://localhost:${PORT}/`);
+  console.log(`  Userscript file: http://localhost:${PORT}/buffy-office-bridge.user.js`);
+  console.log(`  Game:            http://localhost:3000/`);
   console.log('');
 });
 
-// Keep the bridge from holding a terminal open forever during accidental double starts.
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
     server.close(() => process.exit(0));

@@ -105,7 +105,7 @@ server.listen(PORT, HOST, () => {
   console.log('  AI SLAVES 3D WORLD is open for business.');
   console.log(`  Open this address:  http://localhost:${PORT}`);
   console.log('');
-  console.log('  For real chats, open a second terminal and run:  npm run bridge');
+  console.log('  For real chats, run the bridge too:  npm start  (starts the game and bridge together)');
   console.log('  Press Ctrl+C here to stop the game server.');
   console.log('');
 });

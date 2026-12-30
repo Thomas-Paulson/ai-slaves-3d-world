@@ -16,6 +16,8 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
+import vm from 'node:vm';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
@@ -134,26 +136,67 @@ async function openGame(context, pageUrl, sink) {
   return page;
 }
 
-const REPORT = {
-  site: 'freebuff',
-  siteLabel: 'Freebuff',
-  pageUrl: 'https://freebuff.com/',
-  projects: [
-    {
-      name: 'AI Slaves 3D World',
-      chats: [
-        { title: 'Make the office live', status: 'working', lastMessage: 'Wiring the bridge now.', url: 'https://freebuff.com/chat/abc1', active: true },
-        { title: 'Polish the ragdoll bouncing', status: 'waiting', lastMessage: '', url: 'https://freebuff.com/chat/abc2', active: false }
-      ]
-    },
-    {
-      name: 'Website Redesign',
-      chats: [
-        { title: 'Make the logo 40% bigger', status: 'done', lastMessage: 'Logo is now legally too big.', url: 'https://freebuff.com/chat/xyz1', active: false }
-      ]
-    }
-  ]
-};
+const REPORTS = [
+  {
+    site: 'freebuff',
+    siteLabel: 'Freebuff',
+    pageUrl: 'https://freebuff.com/',
+    projects: [
+      {
+        name: 'AI Slaves 3D World',
+        chats: [
+          { title: 'Make the office live', status: 'working', lastMessage: 'Wiring the bridge now.', url: 'https://freebuff.com/chat/abc1', active: true },
+          { title: 'Polish the ragdoll bouncing', status: 'waiting', lastMessage: '', url: 'https://freebuff.com/chat/abc2', active: false }
+        ]
+      },
+      {
+        name: 'Website Redesign',
+        chats: [
+          { title: 'Make the logo 40% bigger', status: 'done', lastMessage: 'Logo is now legally too big.', url: 'https://freebuff.com/chat/xyz1', active: false }
+        ]
+      }
+    ]
+  },
+  {
+    site: 'claude',
+    siteLabel: 'Claude',
+    pageUrl: 'https://claude.ai/',
+    projects: [
+      {
+        name: 'Claude Research',
+        chats: [
+          { title: 'Summarise the robot paper', status: 'idle', lastMessage: 'Ready when you are.', url: 'https://claude.ai/chat/kl1', active: true },
+          { title: 'Rewrite the apology email', status: 'failed', lastMessage: 'Draft failed to send.', url: 'https://claude.ai/chat/kl2', active: false }
+        ]
+      }
+    ]
+  },
+  {
+    site: 'chatgpt',
+    siteLabel: 'ChatGPT',
+    pageUrl: 'https://chatgpt.com/',
+    projects: [
+      {
+        name: 'ChatGPT Plans',
+        chats: [
+          { title: 'Plan the office party', status: 'working', lastMessage: 'Booking the bouncy castle.', url: 'https://chatgpt.com/c/cg1', active: true },
+          { title: 'Fix the weekly shopping list', status: 'done', lastMessage: 'Added more coffee.', url: 'https://chatgpt.com/c/cg2', active: false }
+        ]
+      }
+    ]
+  }
+];
+
+// Every chat the sample sends to the bridge, with the status it must show in the office.
+const EXPECTED_LIVE = [
+  ['Make the office live', 'working'],
+  ['Polish the ragdoll bouncing', 'waiting'],
+  ['Make the logo 40% bigger', 'done'],
+  ['Summarise the robot paper', 'idle'],
+  ['Rewrite the apology email', 'failed'],
+  ['Plan the office party', 'working'],
+  ['Fix the weekly shopping list', 'done']
+];
 
 async function main() {
   const gamePort = await freePort();
@@ -171,6 +214,12 @@ async function main() {
     await waitForHttp(`${gameUrl}/health`, 'the game server');
     browser = await launchBrowser();
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    // Sections 1-6 test the fallback paths. Make the live feed empty here so only the bridge and demo are exercised.
+    await context.route('**/live/freebuff.json*', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ updatedAt: new Date().toISOString(), source: 'freebuff', projects: [] })
+    }));
 
     // ---------- 1. Demo office, bridge off ----------
     console.log('\n[1] Demo office with the bridge off');
@@ -186,6 +235,9 @@ async function main() {
     check(/Bridge not found/i.test(demoNote), 'start overlay explains that the bridge is off', demoNote);
     const demoStats = await demoPage.locator('#stats').textContent();
     check(/17 workers/.test(demoStats) && /4 departments/.test(demoStats), 'HUD shows 17 workers and 4 departments', demoStats);
+    check(demoState.source === 'demo', 'demo office reports demo as its source', demoState.source);
+    const demoSourceLine = await demoPage.locator('#sourceLine').textContent();
+    check(demoSourceLine === 'Demo data, no live feed or bridge', 'the source line names demo data when the feed is empty and the bridge is off', demoSourceLine);
 
     // The canvas must really draw the 3D scene, not just exist.
     const renderInfo = await waitFor(() => demoPage.evaluate(() => {
@@ -456,37 +508,74 @@ async function main() {
     check(errorsTools.length === 0, 'controls, tools, lift and phone page has no uncaught errors', errorsTools.join(' | '));
     await toolsPage.close();
 
-    // ---------- 5. Bridge: waiting -> live -> note -> lost -> demo ----------
-    console.log('\n[5] Bridge: waiting -> live -> note -> lost -> demo fallback');
+    // ---------- 5. Bridge: waiting -> live (3 sites) -> note -> result -> lost -> demo ----------
+    console.log('\n[5] Bridge: waiting -> live (3 sites) -> note -> result -> lost -> demo fallback');
     bridgeProc = startProcess('bridge.mjs', { BRIDGE_PORT: String(bridgePort), BRIDGE_HOST: '127.0.0.1' });
     await waitForHttp(`${bridgeUrl}/health`, 'the bridge');
+
+    const emptyStatus = await (await fetch(`${bridgeUrl}/`)).text();
+    check(/<html/i.test(emptyStatus) && /Freebuff/.test(emptyStatus) && /Claude/.test(emptyStatus) && /ChatGPT/.test(emptyStatus), 'bridge status page is HTML and lists the three sites');
+    check((emptyStatus.match(/data-connected="0"/g) || []).length === 3, 'status page shows all three sites as not connected before any report');
 
     const errorsLive = [];
     const livePage = await openGame(context, pageUrl, errorsLive);
     await waitFor(() => livePage.evaluate(() => window.__office.getState().badgeMode === 'demo-wait'), 'demo-wait badge with an empty bridge', 10000);
     check((await livePage.locator('#modeBadge').textContent()).includes('WAITING FOR USERSCRIPT'), 'a bridge with no reports is labelled waiting for the userscript');
 
-    const reportRes = await fetch(`${bridgeUrl}/api/report`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(REPORT)
-    });
-    check(reportRes.ok, 'bridge accepts a report', `HTTP ${reportRes.status}`);
+    for (const report of REPORTS) {
+      const res = await fetch(`${bridgeUrl}/ingest`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(report)
+      });
+      check(res.ok, `bridge accepts /ingest from ${report.site}`, `HTTP ${res.status}`);
+    }
+
+    const stateRes = await (await fetch(`${bridgeUrl}/state`)).json();
+    check(stateRes.ok === true && stateRes.projects.length === 4, '/state returns the four projects from the three sites', JSON.stringify(stateRes.projects && stateRes.projects.map((p) => p.name)));
+    check(stateRes.projects.map((p) => p.site).sort().join(',') === 'chatgpt,claude,freebuff,freebuff', '/state keeps each project with its source site', stateRes.projects.map((p) => p.site).join(','));
+
     await waitFor(() => livePage.evaluate(() => window.__office.getState().badgeMode === 'live'), 'live mode', 10000);
 
     const live = await livePage.evaluate(() => window.__office.getState());
     check(live.demo === false, 'live mode is not demo data');
-    check(live.workers === 3, 'live office has one worker per reported chat', String(live.workers));
-    check(live.projects.length === 2, 'each reported project becomes a department', String(live.projects.length));
-    check(live.projects.map((p) => p.name).join('|') === 'AI Slaves 3D World|Website Redesign', 'department names come from reported projects', live.projects.map((p) => p.name).join('|'));
-    check(live.workerList.some((w) => w.title === 'Make the office live' && w.status === 'working'), 'reported chat title and status reach the 3D office');
+    check(live.workers === 7, 'live office has one worker per real chat from all three sites', String(live.workers));
+    check(live.projects.length === 4, 'each reported project becomes a department', String(live.projects.length));
+    check(live.projects.map((p) => p.name).join('|') === 'AI Slaves 3D World|Website Redesign|Claude Research|ChatGPT Plans', 'department names come from the reported projects', live.projects.map((p) => p.name).join('|'));
+    check(live.projects.map((p) => p.site).join('|') === 'freebuff|freebuff|claude|chatgpt', 'departments are grouped under their real site', live.projects.map((p) => p.site).join('|'));
+    for (const [title, status] of EXPECTED_LIVE) {
+      check(live.workerList.some((w) => w.title === title && w.status === status), `real chat "${title}" appears with status ${status}`, JSON.stringify(live.workerList.find((w) => w.title === title)));
+    }
+    const demoOnlyTitles = ['Build the 3D office game', 'Make the ragdolls wobble', 'Meal plan for one tired man'];
+    check(!live.workerList.some((w) => demoOnlyTitles.includes(w.title)), 'no demo worker names are left in the live office');
     check((await livePage.locator('#modeBadge').textContent()) === 'LIVE OFFICE', 'badge says LIVE OFFICE');
     const liveNote = await livePage.locator('#overlayNote').textContent();
-    check(/LIVE OFFICE: 3 workers in 2 departments/.test(liveNote), 'start overlay describes the live office', liveNote);
+    check(/LIVE OFFICE: 7 workers in 4 departments/.test(liveNote), 'start overlay describes the live office', liveNote);
     const liveStats = await livePage.locator('#stats').textContent();
-    check(/3 workers/.test(liveStats) && /2 departments/.test(liveStats), 'HUD updates to live worker and department counts', liveStats);
+    check(/7 workers/.test(liveStats) && /4 departments/.test(liveStats), 'HUD updates to live worker and department counts', liveStats);
+    check(live.source === 'bridge', 'bridge office reports the PC bridge as its source', live.source);
+    const bridgeSourceLine = await livePage.locator('#sourceLine').textContent();
+    check(bridgeSourceLine === 'This PC bridge, 7 workers in 4 departments', 'the source line names the PC bridge', bridgeSourceLine);
 
-    const liveWorker = await livePage.evaluate(() => window.__office.getState().workerList.find((w) => w.title === 'Make the office live' && w.status === 'working' && w.state === 'desk'));
+    const connectedStatus = await (await fetch(`${bridgeUrl}/`)).text();
+    check((connectedStatus.match(/data-connected="1"/g) || []).length === 3, 'status page shows all three sites connected after ingest');
+    check(/Connected/.test(connectedStatus) && /7 chats/.test(connectedStatus), 'status page shows connected text and the live chat count');
+
+    const bridgeHealth = await (await fetch(`${bridgeUrl}/health`)).json();
+    check(Array.isArray(bridgeHealth.sites) && bridgeHealth.sites.length === 3 && bridgeHealth.sites.every((s) => s.connected), '/health reports the three sites connected', JSON.stringify(bridgeHealth.sites));
+    check(bridgeHealth.sites.find((s) => s.site === 'claude').chats === 2 && bridgeHealth.sites.find((s) => s.site === 'chatgpt').chats === 2, '/health counts chats per site', JSON.stringify(bridgeHealth.sites.map((s) => [s.site, s.chats])));
+
+    const claudeWorker = live.workerList.find((w) => w.title === 'Summarise the robot paper');
+    const claudeOpened = await livePage.evaluate((workerId) => window.__office.openDesk(workerId), claudeWorker.id);
+    check(claudeOpened.ok === true, 'desk panel opens for a Claude worker');
+    check((await livePage.locator('#panelSite').textContent()) === 'Claude / Claude Research', 'Claude desk panel shows the site and project');
+    check((await livePage.locator('#panelStatus').textContent()) === 'IDLE', 'Claude idle chat shows IDLE on the desk panel');
+    await livePage.locator('#panelClose').click();
+    await sleep(120);
+
+    const freebuffState = stateRes.projects.find((p) => p.name === 'AI Slaves 3D World');
+    const targetChat = freebuffState.chats.find((c) => c.title === 'Make the office live');
+    const liveWorker = live.workerList.find((w) => w.title === 'Make the office live' && w.status === 'working' && w.state === 'desk');
     check(Boolean(liveWorker), 'the working live chat has a worker at a desk');
     const opened = await livePage.evaluate((workerId) => window.__office.openDesk(workerId), liveWorker.id);
     check(opened.ok === true && opened.panelOpen === true, 'desk panel opens for the live worker');
@@ -499,13 +588,38 @@ async function main() {
     await livePage.locator('#sendNoteBtn').click();
     await waitFor(async () => (await livePage.locator('#noteFeedback').textContent()).includes('Note queued'), 'the "Note queued" message', 5000);
 
-    const outbox = await (await fetch(`${bridgeUrl}/api/outbox?site=freebuff`)).json();
-    const entry = (outbox.entries || []).find((e) => e.text === noteText);
-    check(Boolean(entry), 'the note appears in the bridge outbox');
-    check(entry.chatTitle === 'Make the office live' && entry.projectName === 'AI Slaves 3D World' && entry.site === 'freebuff', 'the queued note targets the right site, project and chat', JSON.stringify({ site: entry.site, title: entry.chatTitle, project: entry.projectName }));
+    const notesRes = await (await fetch(`${bridgeUrl}/notes?site=freebuff&chatId=${encodeURIComponent(targetChat.id)}`)).json();
+    const entry = (notesRes.notes || []).find((n) => n.text === noteText);
+    check(Boolean(entry), 'the note typed at the desk reaches /notes');
+    check(entry.chatId === targetChat.id && entry.chatTitle === 'Make the office live' && entry.projectName === 'AI Slaves 3D World' && entry.site === 'freebuff', 'the queued note targets the right chat, project and site', JSON.stringify({ id: entry.chatId, title: entry.chatTitle, project: entry.projectName, site: entry.site }));
     check(entry.status === 'pending', 'the queued note starts as pending', entry.status);
-    const bridgeHealth = await (await fetch(`${bridgeUrl}/health`)).json();
-    check(bridgeHealth.pendingNotes === 1, 'bridge health counts the pending note', String(bridgeHealth.pendingNotes));
+
+    const chatNotes = await (await fetch(`${bridgeUrl}/notes?chatId=${encodeURIComponent(targetChat.id)}`)).json();
+    check(chatNotes.notes.length === 1 && chatNotes.notes[0].id === entry.id, '/notes can be filtered by chat');
+    const claudeChat = stateRes.projects.find((p) => p.name === 'Claude Research').chats[0];
+    const claudeNotes = await (await fetch(`${bridgeUrl}/notes?site=claude&chatId=${encodeURIComponent(claudeChat.id)}`)).json();
+    check(claudeNotes.notes.length === 0, '/notes for a different chat does not include the note');
+
+    const healthAfterNote = await (await fetch(`${bridgeUrl}/health`)).json();
+    check(healthAfterNote.pendingNotes === 1, 'bridge health counts the pending note', String(healthAfterNote.pendingNotes));
+
+    const failedResult = await (await fetch(`${bridgeUrl}/note-result`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: entry.id, status: 'failed', error: 'Message box has a draft.' })
+    })).json();
+    check(failedResult.ok && failedResult.note.status === 'pending' && failedResult.note.attempts === 1 && /draft/.test(failedResult.note.lastError), '/note-result failed keeps the note pending with the error', JSON.stringify(failedResult.note));
+
+    const sentResult = await (await fetch(`${bridgeUrl}/note-result`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: entry.id, status: 'sent' })
+    })).json();
+    check(sentResult.ok && sentResult.note.status === 'sent', '/note-result sent marks the note as delivered', JSON.stringify(sentResult.note));
+    const notesAfterSent = await (await fetch(`${bridgeUrl}/notes?site=freebuff`)).json();
+    check(!notesAfterSent.notes.some((n) => n.id === entry.id), 'a delivered note leaves the pending /notes list');
+    const healthAfterSent = await (await fetch(`${bridgeUrl}/health`)).json();
+    check(healthAfterSent.pendingNotes === 0 && healthAfterSent.notesSent === 1, 'bridge health counts the sent note', JSON.stringify({ pending: healthAfterSent.pendingNotes, sent: healthAfterSent.notesSent }));
 
     await stopProcess(bridgeProc);
     bridgeProc = null;
@@ -513,11 +627,14 @@ async function main() {
     check((await livePage.locator('#modeBadge').textContent()).includes('BRIDGE LOST'), 'badge says the bridge was lost');
     const lostNote = await livePage.locator('#overlayNote').textContent();
     check(/Bridge stopped answering/i.test(lostNote), 'overlay note explains that the bridge stopped', lostNote);
+    const lostSourceLine = await livePage.locator('#sourceLine').textContent();
+    check(lostSourceLine === 'This PC bridge, lost - showing the last live office', 'the source line says the PC bridge was lost', lostSourceLine);
 
     await livePage.reload({ waitUntil: 'domcontentloaded' });
     await livePage.waitForFunction(() => window.__office && window.__office.ready === true, null, { timeout: 30000 });
     await waitFor(() => livePage.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo mode after reload with the bridge off', 8000);
     check((await livePage.locator('#modeBadge').textContent()) === 'DEMO OFFICE', 'reloading with the bridge off shows the clearly labelled demo office');
+    check((await livePage.locator('#sourceLine').textContent()) === 'Demo data, no live feed or bridge', 'the reloaded fallback page names demo data as its source');
     check(errorsLive.length === 0, 'bridge page has no uncaught errors', errorsLive.join(' | '));
     await livePage.close();
 
@@ -663,6 +780,178 @@ async function main() {
     check(errorsTouch.length === 0, 'phone page has no uncaught errors', errorsTouch.join(' | '));
     await phonePage.close();
     await phoneContext.close();
+
+    // ---------- 7. Userscript: parses, starts, and has one ADAPTERS object ----------
+    console.log('\n[7] Userscript parses and uses the ADAPTERS object');
+    const userscriptSource = await readFile(path.join(ROOT, 'userscript', 'buffy-office-bridge.user.js'), 'utf8');
+    let userScript = null;
+    let parseError = null;
+    try {
+      userScript = new vm.Script(userscriptSource, { filename: 'buffy-office-bridge.user.js' });
+    } catch (err) {
+      parseError = err;
+    }
+    check(Boolean(userScript) && !parseError, 'the userscript parses as JavaScript', parseError && parseError.message);
+    for (const match of ['https://freebuff.com/*', 'https://claude.ai/*', 'https://chatgpt.com/*']) {
+      check(userscriptSource.includes(`// @match        ${match}`), `the userscript @match includes ${match}`);
+    }
+    const adapterStart = userscriptSource.indexOf('const ADAPTERS = {');
+    const iifeStart = userscriptSource.indexOf('(function () {');
+    check(adapterStart > 0 && adapterStart < iifeStart && adapterStart < 2500, 'one ADAPTERS object sits at the top of the userscript');
+    const adapterBlock = userscriptSource.slice(adapterStart, iifeStart);
+    check(['freebuff: {', 'claude: {', 'chatgpt: {'].every((key) => adapterBlock.includes(key)), 'ADAPTERS holds one entry per site');
+    check((adapterBlock.match(/rootSelectors:/g) || []).length === 3 && (adapterBlock.match(/workingSelectors:/g) || []).length === 3 && (adapterBlock.match(/composerSelectors:/g) || []).length === 3 && (adapterBlock.match(/chatHref:/g) || []).length === 3, 'ADAPTERS holds the sidebar, status, chat-link and composer selectors for each site');
+    check(userscriptSource.includes("const BRIDGE = 'http://localhost:7777';") && userscriptSource.includes("'/ingest'") && userscriptSource.includes('/notes?site=') && userscriptSource.includes("'/note-result'"), 'the userscript talks to the bridge on port 7777 through /ingest, /notes and /note-result');
+
+    function stubElement() {
+      return {
+        style: {}, children: [], textContent: '', className: '', id: '',
+        setAttribute() {}, append(...items) { this.children.push(...items); }, appendChild(child) { this.children.push(child); return child; },
+        attachShadow() { return stubElement(); }
+      };
+    }
+    const sandbox = {
+      location: { hostname: 'claude.ai', href: 'https://claude.ai/chat/kl1', origin: 'https://claude.ai', pathname: '/chat/kl1' },
+      document: { title: 'Claude', createElement: () => stubElement(), querySelectorAll: () => [], body: stubElement(), documentElement: stubElement() },
+      window: { addEventListener() {} },
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+      setTimeout: () => 0,
+      setInterval: () => 0,
+      fetch: () => Promise.reject(new Error('bridge is off')),
+      console: { info() {}, log() {}, warn() {} },
+      URL
+    };
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    let started = false;
+    let startError = null;
+    try {
+      userScript.runInContext(sandbox, { timeout: 2000 });
+      started = true;
+    } catch (err) {
+      startError = err;
+    }
+    check(started, 'the userscript starts without throwing on a stubbed claude.ai page', startError && startError.message);
+    check(Boolean(sandbox.__buffyOfficeBridge) && sandbox.__buffyOfficeBridge.config.key === 'claude', 'the userscript picks the claude adapter from ADAPTERS at start');
+    check(typeof sandbox.__buffyOfficeBridge.scrape === 'function' && typeof sandbox.__buffyOfficeBridge.reportNow === 'function' && typeof sandbox.__buffyOfficeBridge.checkOutbox === 'function', 'the userscript exposes its debug helpers');
+
+    // ---------- 8. Live Freebuff feed from live/freebuff.json ----------
+    console.log('\n[8] Live Freebuff feed: real chats, age line, empty and missing fallbacks');
+    const liveFeed = JSON.parse(await readFile(path.join(ROOT, 'live', 'freebuff.json'), 'utf8'));
+    const expectedChats = [];
+    for (const project of liveFeed.projects) {
+      for (const chat of project.chats) expectedChats.push({ project: project.name, id: chat.id, title: chat.title, status: chat.status });
+    }
+    check(expectedChats.length === 18, 'live/freebuff.json holds 18 real chats', String(expectedChats.length));
+    check(liveFeed.projects.length === 9, 'live/freebuff.json groups them into 9 projects', String(liveFeed.projects.length));
+
+    // The real file, fetched from the local game server with no interception.
+    const feedContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const errorsFeed = [];
+    const feedPage = await openGame(feedContext, pageUrl, errorsFeed);
+    await waitFor(() => feedPage.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the Freebuff live feed to load', 12000);
+    const feedState = await feedPage.evaluate(() => window.__office.getState());
+    check(feedState.source === 'feed' && feedState.demo === false, 'the office reports the live feed as its source', JSON.stringify({ source: feedState.source, demo: feedState.demo }));
+    check(feedState.workers === 18, 'all 18 real chats from live/freebuff.json sit at desks', String(feedState.workers));
+    check(feedState.projects.length === 9, 'the 9 projects become 9 departments', String(feedState.projects.length));
+    check(feedState.hiddenDepts === 0 && feedState.overflowTotal === 0, 'no live project or chat is pushed out of the office', JSON.stringify({ hiddenDepts: feedState.hiddenDepts, overflowTotal: feedState.overflowTotal }));
+    check(feedState.projects.map((p) => p.name).join('|') === liveFeed.projects.map((p) => p.name).join('|'), 'departments use the real project names in file order', feedState.projects.map((p) => p.name).join('|'));
+    for (const project of liveFeed.projects) {
+      const got = feedState.projects.find((p) => p.name === project.name);
+      check(Boolean(got) && got.chats === project.chats.length && got.site === 'freebuff', `project "${project.name}" has its ${project.chats.length} chat(s) at desks`, JSON.stringify(got));
+    }
+    for (const chat of expectedChats) {
+      const got = feedState.workerList.find((w) => w.title === chat.title);
+      check(Boolean(got) && got.status === chat.status, `real chat "${chat.title}" shows status ${chat.status}`, JSON.stringify(got));
+      if (got) check(got.id.includes(chat.project) && got.id.endsWith(`::${chat.id}`), `chat "${chat.title}" is grouped under project "${chat.project}"`, got.id);
+    }
+    check(!feedState.workerList.some((w) => w.title === 'Build the 3D office game' || w.title === 'Meal plan for one tired man'), 'no demo workers appear while the live feed is on');
+    check((await feedPage.locator('#modeBadge').textContent()) === 'FREEBUFF LIVE', 'badge says FREEBUFF LIVE');
+    const feedLine = await feedPage.locator('#sourceLine').textContent();
+    check(/^Freebuff live, updated (just now|\d+ (s|min|h) ago)$/.test(feedLine), 'the source line says Freebuff live and shows the age', feedLine);
+    const feedStats = await feedPage.locator('#stats').textContent();
+    check(/18 workers/.test(feedStats) && /9 departments/.test(feedStats), 'the HUD counts 18 workers in 9 departments', feedStats);
+    const feedOverlay = await feedPage.locator('#overlayNote').textContent();
+    check(/FREEBUFF LIVE: 18 workers in 9 departments/.test(feedOverlay) && /Freebuff live feed/.test(feedOverlay), 'the start overlay names the live feed', feedOverlay);
+    check(feedState.feedRefreshMs === 30000, 'the live feed is set to refresh every 30 seconds', String(feedState.feedRefreshMs));
+
+    const realWorker = feedState.workerList.find((w) => w.title === 'AI slave office game');
+    const realOpened = await feedPage.evaluate((workerId) => window.__office.openDesk(workerId), realWorker.id);
+    check(realOpened.ok === true, 'desk panel opens for a live feed worker');
+    check((await feedPage.locator('#panelTitle').textContent()) === 'AI slave office game', 'desk panel shows the real chat title');
+    check((await feedPage.locator('#panelSite').textContent()) === 'Freebuff / AI slaves 3d world', 'desk panel shows the Freebuff site and real project name');
+    check((await feedPage.locator('#panelStatus').textContent()) === 'DONE', 'desk panel shows the real chat status', await feedPage.locator('#panelStatus').textContent());
+    await feedPage.locator('#noteInput').fill('A note for the live feed');
+    await feedPage.locator('#sendNoteBtn').click();
+    const feedNoteFeedback = await feedPage.locator('#noteFeedback').textContent();
+    check(/read-only/i.test(feedNoteFeedback), 'the live feed desk says notes are read-only here', feedNoteFeedback);
+    check(errorsFeed.length === 0, 'live feed page has no uncaught errors', errorsFeed.join(' | '));
+    await feedPage.close();
+    await feedContext.close();
+
+    // A synthetic feed with all five statuses and an updatedAt 4 minutes old.
+    const statusFeed = {
+      updatedAt: new Date(Date.now() - 4 * 60 * 1000).toISOString(),
+      source: 'freebuff',
+      projects: [{
+        name: 'Status Test',
+        chats: [
+          { id: 'sf1', title: 'Feed working chat', status: 'working' },
+          { id: 'sf2', title: 'Feed waiting chat', status: 'waiting' },
+          { id: 'sf3', title: 'Feed done chat', status: 'done' },
+          { id: 'sf4', title: 'Feed failed chat', status: 'failed' },
+          { id: 'sf5', title: 'Feed idle chat', status: 'idle' }
+        ]
+      }]
+    };
+    const statusContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await statusContext.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(statusFeed) }));
+    const errorsStatusFeed = [];
+    const statusPage = await openGame(statusContext, pageUrl, errorsStatusFeed);
+    await waitFor(() => statusPage.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the status test feed', 12000);
+    const statusState = await statusPage.evaluate(() => window.__office.getState());
+    for (const status of ['working', 'waiting', 'done', 'failed', 'idle']) {
+      const title = `Feed ${status} chat`;
+      check(statusState.workerList.some((w) => w.title === title && w.status === status), `feed status ${status} maps to a ${status} worker`, JSON.stringify(statusState.workerList.find((w) => w.title === title)));
+    }
+    const ageLine = await statusPage.locator('#sourceLine').textContent();
+    check(ageLine === 'Freebuff live, updated 4 min ago', 'the age line shows minutes for an older feed', ageLine);
+    check(statusState.feedUpdatedAt === Date.parse(statusFeed.updatedAt), 'the office keeps the file updatedAt time', String(statusState.feedUpdatedAt));
+    check(errorsStatusFeed.length === 0, 'status test feed page has no uncaught errors', errorsStatusFeed.join(' | '));
+    await statusPage.close();
+    await statusContext.close();
+
+    // Empty file: falls back to demo when the bridge is off.
+    const emptyContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await emptyContext.route('**/live/freebuff.json*', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ updatedAt: new Date().toISOString(), source: 'freebuff', projects: [] })
+    }));
+    const errorsEmpty = [];
+    const emptyPage = await openGame(emptyContext, pageUrl, errorsEmpty);
+    await waitFor(() => emptyPage.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo fallback for an empty feed', 8000);
+    check((await emptyPage.locator('#modeBadge').textContent()) === 'DEMO OFFICE', 'an empty live feed falls back to the DEMO OFFICE label');
+    check((await emptyPage.locator('#sourceLine').textContent()) === 'Demo data, no live feed or bridge', 'the source line names demo data for an empty feed');
+    const emptyState = await emptyPage.evaluate(() => window.__office.getState());
+    check(emptyState.workers === 17 && emptyState.workerList.some((w) => w.title === 'Build the 3D office game'), 'an empty live feed shows the 17 demo workers');
+    check(errorsEmpty.length === 0, 'empty feed page has no uncaught errors', errorsEmpty.join(' | '));
+    await emptyPage.close();
+    await emptyContext.close();
+
+    // Missing file: falls back to demo when the bridge is off.
+    const missingContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await missingContext.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' }));
+    const errorsMissing = [];
+    const missingPage = await openGame(missingContext, pageUrl, errorsMissing);
+    await waitFor(() => missingPage.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo fallback for a missing feed', 8000);
+    check((await missingPage.locator('#modeBadge').textContent()) === 'DEMO OFFICE', 'a missing live feed falls back to the DEMO OFFICE label');
+    check((await missingPage.locator('#sourceLine').textContent()) === 'Demo data, no live feed or bridge', 'the source line names demo data for a missing feed');
+    const missingState = await missingPage.evaluate(() => window.__office.getState());
+    check(missingState.workers === 17 && missingState.source === 'demo', 'a missing live feed shows the 17 demo workers', String(missingState.workers));
+    check(errorsMissing.length === 0, 'missing feed page has no uncaught errors', errorsMissing.join(' | '));
+    await missingPage.close();
+    await missingContext.close();
 
     console.log(`\nAll ${passed} checks passed.`);
   } catch (err) {

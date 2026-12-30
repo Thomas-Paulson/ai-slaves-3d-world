@@ -18,7 +18,7 @@
 
 /* ===================== WHERE TO FIX A BROKEN PAGE LOOKUP =====================
    Websites change their HTML. If a site stops showing chats in the game, fix only this file.
-   1. SITE_CONFIG below holds the CSS selectors for each site:
+   1. ADAPTERS (right below this comment, at the top of the file) holds the CSS selectors for each site:
         - rootSelectors: where the left sidebar lives
         - chatHref: which link paths are chats
         - workingSelectors: a visible Stop / Working / Streaming button or badge
@@ -30,28 +30,9 @@
    except when a player note is typed into an EMPTY composer in the currently open chat.
    ============================================================================= */
 
-(function () {
-  'use strict';
-
-  if (globalThis.__buffyOfficeBridgeLoaded) return;
-  globalThis.__buffyOfficeBridgeLoaded = true;
-
-  const BRIDGE = 'http://localhost:4317';
-  const REPORT_EVERY_MS = 4000;
-  const OUTBOX_EVERY_MS = 3800;
-  const RETRY_FAILED_NOTE_MS = 10000;
-  const NOTE_MAX_AGE_MS = 15 * 60 * 1000;
-  const MAX_CHATS_PER_PROJECT = 25;
-
-  const NAV_DENY = /(?:^|\/)(?:new|login|log-in|signin|sign-in|signup|sign-up|register|pricing|settings?|account|billing|upgrade|downloads?|docs?|help|support|terms|privacy|about|blog|careers|home|explore|discover|invite|refer|logout|log-out|auth|api|status|community)(?:\/|$)/i;
-  // Whole labels only, so a real chat called "New office plan" or "Project kickoff" is not thrown away.
-  // An optional keyboard shortcut at the end (for example "New chat Ctrl K") is allowed.
-  const TITLE_DENY = /^(?:new chat|new conversation|new project|new workspace|new thread|new|settings?|projects?|home|explore|discover|search|help|login|log in|sign in|sign up|upgrade|pricing|billing|account|invite|downloads?|docs?|privacy|terms|toggle|close|open|menu)(?:\s*(?:ctrl|cmd|⌘|⌥|\+)\s*[a-z])?$/i;
-  const PROJECT_PATH = /(?:^|\/)(?:projects?|workspaces?)\/[^/]+\/?$/i;
-  const GENERIC_HEADING = /^(chats?|recents?|recent chats?|today|yesterday|previous 7 days|previous 30 days|older|pinned|starred|projects?|your chats?|all chats?|history|more|favorites|favourites|threads?|conversations?|last week|last month|this week|earlier|workspace|my projects?|claude|chatgpt|freebuff|openai|sidebar|navigation|menu)$/i;
-
-  // ===================== SITE CONFIG (fix selectors here) =====================
-  const SITE_CONFIG = {
+// ===================== ADAPTERS (fix selectors here) =====================
+// The ONLY place to change when a site changes its page. One entry per site.
+const ADAPTERS = {
     freebuff: {
       key: 'freebuff',
       label: 'Freebuff',
@@ -188,13 +169,32 @@
         'button[title*="Send" i]'
       ]
     }
-  };
+};
 
+(function () {
+  'use strict';
+
+  if (globalThis.__buffyOfficeBridgeLoaded) return;
+  globalThis.__buffyOfficeBridgeLoaded = true;
+
+  const BRIDGE = 'http://localhost:7777';
+  const REPORT_EVERY_MS = 4000;
+  const OUTBOX_EVERY_MS = 3800;
+  const RETRY_FAILED_NOTE_MS = 10000;
+  const NOTE_MAX_AGE_MS = 15 * 60 * 1000;
+  const MAX_CHATS_PER_PROJECT = 25;
+
+  const NAV_DENY = /(?:^|\/)(?:new|login|log-in|signin|sign-in|signup|sign-up|register|pricing|settings?|account|billing|upgrade|downloads?|docs?|help|support|terms|privacy|about|blog|careers|home|explore|discover|invite|refer|logout|log-out|auth|api|status|community)(?:\/|$)/i;
+  // Whole labels only, so a real chat called "New office plan" or "Project kickoff" is not thrown away.
+  // An optional keyboard shortcut at the end (for example "New chat Ctrl K") is allowed.
+  const TITLE_DENY = /^(?:new chat|new conversation|new project|new workspace|new thread|new|settings?|projects?|home|explore|discover|search|help|login|log in|sign in|sign up|upgrade|pricing|billing|account|invite|downloads?|docs?|privacy|terms|toggle|close|open|menu)(?:\s*(?:ctrl|cmd|⌘|⌥|\+)\s*[a-z])?$/i;
+  const PROJECT_PATH = /(?:^|\/)(?:projects?|workspaces?)\/[^/]+\/?$/i;
+  const GENERIC_HEADING = /^(chats?|recents?|recent chats?|today|yesterday|previous 7 days|previous 30 days|older|pinned|starred|projects?|your chats?|all chats?|history|more|favorites|favourites|threads?|conversations?|last week|last month|this week|earlier|workspace|my projects?|claude|chatgpt|freebuff|openai|sidebar|navigation|menu)$/i;
   function getSiteConfig() {
     const host = location.hostname.toLowerCase();
-    if (host === 'freebuff.com' || host.endsWith('.freebuff.com')) return SITE_CONFIG.freebuff;
-    if (host === 'claude.ai' || host.endsWith('.claude.ai')) return SITE_CONFIG.claude;
-    if (host === 'chatgpt.com' || host.endsWith('.chatgpt.com') || host === 'chat.openai.com') return SITE_CONFIG.chatgpt;
+    if (host === 'freebuff.com' || host.endsWith('.freebuff.com')) return ADAPTERS.freebuff;
+    if (host === 'claude.ai' || host.endsWith('.claude.ai')) return ADAPTERS.claude;
+    if (host === 'chatgpt.com' || host.endsWith('.chatgpt.com') || host === 'chat.openai.com') return ADAPTERS.chatgpt;
     return null;
   }
 
@@ -420,7 +420,8 @@
     if (!t) return null;
     if (/fail|error|crash/.test(t)) return 'failed';
     if (/work|run|stream|think|generat|loading|busy|in progress|starting|queued/.test(t)) return 'working';
-    if (/wait|idle|pause|needs|your turn|await/.test(t)) return 'waiting';
+    if (/idle/.test(t)) return 'idle';
+    if (/wait|pause|needs|your turn|await/.test(t)) return 'waiting';
     if (/done|complete|finish|ready|success|sent/.test(t)) return 'done';
     return null;
   }
@@ -672,7 +673,7 @@
       const data = scrapeOffice();
       // Do not send an empty report: a half-loaded page should not wipe the real office.
       if (!data.projects.length) return;
-      await httpRequest('POST', '/api/report', {
+      await httpRequest('POST', '/ingest', {
         site: cfg.key,
         siteLabel: cfg.label,
         pageUrl: normUrl(location.href),
@@ -687,7 +688,7 @@
       reportFailures++;
       // Quiet unless the bridge has been missing for a while. Never throw into the page.
       if (reportFailures === 1 || reportFailures % 20 === 0) {
-        console.info('[Buffy Office] Bridge not reachable yet. Start it with "npm run bridge".');
+        console.info('[Buffy Office] Bridge not reachable yet. Start it with "npm start".');
       }
     } finally {
       reporting = false;
@@ -971,8 +972,8 @@
     if (checkingOutbox) return;
     checkingOutbox = true;
     try {
-      const data = await httpRequest('GET', `/api/outbox?site=${encodeURIComponent(cfg.key)}`);
-      let entries = Array.isArray(data.entries) ? data.entries.filter((e) => e && e.site === cfg.key) : [];
+      const data = await httpRequest('GET', `/notes?site=${encodeURIComponent(cfg.key)}`);
+      let entries = Array.isArray(data.notes) ? data.notes.filter((e) => e && e.site === cfg.key) : [];
       let sentAny = false;
 
       for (const entry of entries) {
@@ -994,9 +995,11 @@
           result = { ok: false, error: (err && err.message) || 'Could not deliver the note.' };
         }
         try {
-          await httpRequest('POST', `/api/outbox/${encodeURIComponent(entry.id)}`, result.ok
-            ? { status: 'sent' }
-            : { status: 'pending', error: result.error || 'Not delivered yet.' });
+          await httpRequest('POST', '/note-result', {
+            id: entry.id,
+            status: result.ok ? 'sent' : 'failed',
+            error: result.ok ? '' : (result.error || 'Not delivered yet.')
+          });
           if (!result.ok) {
             // Keep the local copy current so the badge can explain the draft right away.
             entry.lastError = result.error || 'Not delivered yet.';
@@ -1014,8 +1017,8 @@
       if (sentAny) {
         await sleep(500);
         try {
-          const again = await httpRequest('GET', `/api/outbox?site=${encodeURIComponent(cfg.key)}`);
-          entries = Array.isArray(again.entries) ? again.entries.filter((e) => e && e.site === cfg.key) : [];
+          const again = await httpRequest('GET', `/notes?site=${encodeURIComponent(cfg.key)}`);
+          entries = Array.isArray(again.notes) ? again.notes.filter((e) => e && e.site === cfg.key) : [];
         } catch { /* keep the previous list */ }
         setTimeout(safeReport, 500);
       }
