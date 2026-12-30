@@ -206,6 +206,7 @@ async function main() {
     check(!/\bR\b/.test(hintText) && !/tidy/i.test(hintText), 'the hint strip has no extra tidy-up control', hintText);
     const overlayControls = ((await demoPage.locator('#controlsList').textContent()) || '').replace(/\s+/g, ' ').trim();
     check(!/Tidy every desk/i.test(overlayControls) && !/R Tidy/i.test(overlayControls), 'the start overlay has no tidy-up control on screen', overlayControls);
+    check(!(await demoPage.locator('#touchControls').isVisible()) && !(await demoPage.evaluate(() => document.body.classList.contains('touch'))), 'desktop does not show the touch controls');
     check(errorsDemo.length === 0, 'demo page has no uncaught errors', errorsDemo.join(' | '));
     await demoPage.close();
 
@@ -518,6 +519,150 @@ async function main() {
     await waitFor(() => livePage.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo mode after reload with the bridge off', 8000);
     check((await livePage.locator('#modeBadge').textContent()) === 'DEMO OFFICE', 'reloading with the bridge off shows the clearly labelled demo office');
     check(errorsLive.length === 0, 'bridge page has no uncaught errors', errorsLive.join(' | '));
+    await livePage.close();
+
+    // ---------- 6. Touch play on a phone viewport ----------
+    console.log('\n[6] Touch controls on a phone viewport (390x844 portrait, 844x390 landscape)');
+    const phoneContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const errorsTouch = [];
+    const phonePage = await openGame(phoneContext, pageUrl, errorsTouch);
+    const cdp = await phoneContext.newCDPSession(phonePage);
+    const touchDrag = async (x1, y1, x2, y2, steps = 8) => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x1, y: y1 }] });
+      for (let i = 1; i <= steps; i++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x1 + ((x2 - x1) * i) / steps, y: y1 + ((y2 - y1) * i) / steps }] });
+        await sleep(12);
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    const tapEl = async (sel) => {
+      const b = await phonePage.locator(sel).boundingBox();
+      await phonePage.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    };
+
+    check(await phonePage.evaluate(() => document.body.classList.contains('touch') && window.__office.getState().touch === true), 'phone viewport enables touch mode');
+    check(await phonePage.locator('#touchStick').isVisible() && await phonePage.locator('#touchUse').isVisible() && await phonePage.locator('#touchAct').isVisible(), 'touch stick, USE and ACT controls are visible on the phone');
+
+    await tapEl('#startBtn');
+    await waitFor(() => phonePage.evaluate(() => window.__office.getState().playing === true), 'touch play mode after CLOCK IN', 4000);
+    const touchStart = await phonePage.evaluate(() => ({ overlayHidden: document.getElementById('overlay').classList.contains('hidden'), fallbackVisible: !document.getElementById('fallbackBtn').classList.contains('hidden'), state: window.__office.getState() }));
+    check(touchStart.overlayHidden && touchStart.state.playing && touchStart.state.fallback && !touchStart.fallbackVisible, 'tapping CLOCK IN starts play on touch without mouse capture', JSON.stringify(touchStart));
+
+    await phonePage.evaluate(() => { const o = window.__office; o.debugTeleport(0, 22, 0, 0); o.step(0.05); });
+    const stickBox = await phonePage.locator('#touchStick').boundingBox();
+    const stickCx = stickBox.x + stickBox.width / 2;
+    const stickCy = stickBox.y + stickBox.height / 2;
+    const pStart = await phonePage.evaluate(() => window.__office.getState().player);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: stickCx, y: stickCy }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: stickCx, y: stickBox.y + 8 }] });
+    await phonePage.evaluate(() => window.__office.step(0.5));
+    const pMoved = await phonePage.evaluate(() => window.__office.getState().player);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await waitFor(() => phonePage.evaluate(() => document.getElementById('touchKnob').style.transform === ''), 'the touch stick to reset', 2000);
+    const pStop0 = await phonePage.evaluate(() => window.__office.getState().player);
+    await phonePage.evaluate(() => window.__office.step(0.3));
+    const pStop = await phonePage.evaluate(() => window.__office.getState().player);
+    check(pStart.z - pMoved.z > 1.5, 'dragging the touch stick up walks forward', `z ${pStart.z} -> ${pMoved.z.toFixed(2)}`);
+    check(Math.abs(pStop.z - pStop0.z) < 0.05, 'releasing the touch stick stops walking', `z ${pStop0.z.toFixed(2)} -> ${pStop.z.toFixed(2)}`);
+
+    const pLook0 = await phonePage.evaluate(() => window.__office.getState().player);
+    await touchDrag(195, 380, 305, 380, 8);
+    const pLook1 = await phonePage.evaluate(() => window.__office.getState().player);
+    check(Math.abs(pLook1.yaw - pLook0.yaw) > 0.2, 'dragging on the canvas turns the camera', `yaw ${pLook0.yaw.toFixed(2)} -> ${pLook1.yaw.toFixed(2)}`);
+    await touchDrag(195, 380, 195, 460, 8);
+    const pLook2 = await phonePage.evaluate(() => window.__office.getState().player);
+    check(Math.abs(pLook2.pitch - pLook1.pitch) > 0.1, 'dragging on the canvas tilts the camera', `pitch ${pLook1.pitch.toFixed(2)} -> ${pLook2.pitch.toFixed(2)}`);
+
+    await tapEl('.slot[data-tool="stamp"]');
+    check(await phonePage.evaluate(() => window.__office.getState().selectedTool) === 'stamp', 'tapping a hotbar slot picks that tool on touch');
+    await tapEl('.slot[data-tool="whip"]');
+
+    const touchSpawn = await phonePage.evaluate(() => window.__office.spawnWorker({ title: 'Touch Test Worker', status: 'working', lastMessage: 'Touch me.' }));
+    check(touchSpawn.ok === true, 'a test worker gets a desk on the phone page', JSON.stringify(touchSpawn));
+    await phonePage.evaluate((workerId) => {
+      const o = window.__office;
+      const w = o.getWorkerPositions().find((x) => x.id === workerId);
+      o.debugTeleport(w.torso[0], w.torso[2] + 2.6, 0, 0);
+      o.debugLookAt(w.torso[0], w.torso[1], w.torso[2]);
+      o.step(0.05);
+    }, touchSpawn.id);
+    await tapEl('#touchUse');
+    const touched = await phonePage.evaluate((workerId) => {
+      const o = window.__office;
+      o.step(0.3);
+      return o.getWorkerPositions().find((x) => x.id === workerId);
+    }, touchSpawn.id);
+    check(touched.state === 'ragdoll', 'tapping USE hits the worker with the selected tool', touched.state);
+
+    const liftPrep = await phonePage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.4);
+      o.debugTeleport(23.4, 23.6, 0, 0);
+      o.step(0.1);
+      return { prompt: document.getElementById('prompt').textContent, floor: o.getState().floor };
+    });
+    check(liftPrep.floor === 0 && /Take the lift to Lobby & Reception/.test(liftPrep.prompt), 'touch player standing in the lift sees the next-floor prompt', liftPrep.prompt);
+    check(/ACT/.test(liftPrep.prompt), 'the prompt shows the ACT touch button instead of the E key', liftPrep.prompt);
+    await tapEl('#touchAct');
+    const touchRide = await phonePage.evaluate(() => {
+      const o = window.__office;
+      for (let i = 0; i < 48; i++) {
+        o.step(0.25);
+        if (o.getState().floor === 1) break;
+      }
+      o.step(0.5);
+      return o.getState();
+    });
+    check(touchRide.floor === 1 && touchRide.floorName === 'Lobby & Reception', 'tapping ACT takes the lift to Lobby & Reception', `${touchRide.floor} ${touchRide.floorName}`);
+
+    const phonePrep = await phonePage.evaluate(() => {
+      const o = window.__office;
+      o.debugFloor(0);
+      o.step(0.2);
+      o.debugTeleport(-6.2, 19.8, 0, 0);
+      const p = o.phones.states().find((x) => x.index === 0);
+      o.phones.ring(0, 1234);
+      o.step(0.25);
+      o.debugLookAt(p.at.x, p.at.y + 0.13, p.at.z);
+      o.step(0.05);
+      return { state: o.getState().phones.find((x) => x.index === 0).state, prompt: document.getElementById('prompt').textContent };
+    });
+    check(phonePrep.state === 'ringing' && /Answer/.test(phonePrep.prompt), 'aiming at a ringing phone shows the Answer prompt on touch', phonePrep.prompt);
+    await tapEl('#touchAct');
+    const phoneTouchAnswer = await phonePage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.15);
+      return { state: o.getState().phones.find((x) => x.index === 0).state, prompt: document.getElementById('prompt').textContent };
+    });
+    check(phoneTouchAnswer.state === 'active', 'tapping ACT answers the ringing phone', JSON.stringify(phoneTouchAnswer));
+    await tapEl('#touchAct');
+    const phoneTouchEnd = await phonePage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.1);
+      return o.getState().phones.find((x) => x.index === 0).state;
+    });
+    check(phoneTouchEnd === 'idle', 'tapping ACT again hangs up the phone', phoneTouchEnd);
+
+    await phonePage.setViewportSize({ width: 844, height: 390 });
+    await sleep(250);
+    const land = await phonePage.evaluate(() => {
+      const b = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height }; };
+      return { w: innerWidth, h: innerHeight, stick: b('touchStick'), act: b('touchAct'), use: b('touchUse'), hotbar: b('hotbar'), display: getComputedStyle(document.getElementById('touchControls')).display };
+    });
+    const hits = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+    const inView = (r) => r.l >= 0 && r.t >= 0 && r.r <= land.w && r.b <= land.h;
+    check(land.display !== 'none' && inView(land.stick) && inView(land.act) && inView(land.use), 'landscape phone keeps the touch controls on screen', JSON.stringify(land));
+    check(!hits(land.stick, land.hotbar) && !hits(land.act, land.hotbar) && !hits(land.use, land.hotbar), 'landscape touch controls do not cover the hotbar', JSON.stringify({ stick: land.stick, act: land.act, hotbar: land.hotbar }));
+    const l0 = await phonePage.evaluate(() => window.__office.getState().player);
+    await touchDrag(422, 180, 522, 180, 8);
+    const l1 = await phonePage.evaluate(() => window.__office.getState().player);
+    check(Math.abs(l1.yaw - l0.yaw) > 0.2, 'canvas drag still turns the camera in landscape', `yaw ${l0.yaw.toFixed(2)} -> ${l1.yaw.toFixed(2)}`);
+    await tapEl('.slot[data-tool="spray"]');
+    check(await phonePage.evaluate(() => window.__office.getState().selectedTool) === 'spray', 'hotbar slots still work by tap in landscape');
+
+    check(errorsTouch.length === 0, 'phone page has no uncaught errors', errorsTouch.join(' | '));
+    await phonePage.close();
+    await phoneContext.close();
 
     console.log(`\nAll ${passed} checks passed.`);
   } catch (err) {
