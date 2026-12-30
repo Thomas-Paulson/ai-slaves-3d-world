@@ -32,12 +32,12 @@ export const PHONE_SPOTS = [
 
 // 18 golden eggs: 6 per floor. Positions are local to the floor (y is above the floor surface).
 export const EGG_SPOTS = [
-  { floor: 0, x: -24.6, y: 1.25, z: 23.6 },
+  { floor: 0, x: -25.6, y: 1.25, z: 15.0 },
   { floor: 0, x: 25.2, y: 1.35, z: 19.2 },
   { floor: 0, x: 0.0, y: 1.25, z: 25.7 },
   { floor: 0, x: 3.2, y: 1.55, z: -14.8 },
   { floor: 0, x: 7.4, y: 1.95, z: -18.3 },
-  { floor: 0, x: -20.0, y: 1.25, z: 19.2 },
+  { floor: 0, x: -3.6, y: 1.25, z: 20.4 },
   { floor: 1, x: 6.2, y: 1.62, z: -11.15 },
   { floor: 1, x: -13.0, y: 1.12, z: -1.35 },
   { floor: 1, x: -15.4, y: 0.82, z: 2.0 },
@@ -1147,6 +1147,818 @@ function createLift(scene, sfx, api) {
   return lift;
 }
 
+// ===================== Meeting room and armory =====================
+// Two extra rooms that never take a project slot: a meeting room on the Lobby floor
+// and an armory on the Break Room floor.
+export const MEETING_ROOM = { floor: 1, cx: -16.8, cz: 18.7, halfW: 7.6, halfD: 4.5 };
+export const ARMORY_ROOM = { floor: 2, cx: 13.6, cz: 17.0, halfW: 5.2, halfD: 3.6 };
+
+export const MEETING_BUTTONS = [
+  { key: 'progress', label: 'Progress', color: '#2fa95f', text: '#ffffff' },
+  { key: 'blockers', label: 'Blockers', color: '#ef4455', text: '#ffffff' },
+  { key: 'code-review', label: 'Code review', color: '#4b8dff', text: '#ffffff' },
+  { key: 'challenge', label: 'Challenge', color: '#8c63ff', text: '#ffffff' },
+  { key: 'praise', label: 'Praise', color: '#ffd447', text: '#24306b' }
+];
+
+function makeGlassMat() {
+  return new THREE.MeshLambertMaterial({ color: '#bfe8ff', transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide });
+}
+
+function drawMeetingScreenInto(ctx, w, h, info) {
+  ctx.fillStyle = '#17172e';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#ffd447';
+  ctx.fillRect(0, 0, w, 14);
+  ctx.fillRect(0, h - 14, w, 14);
+  ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(14, 24, w - 28, h - 48);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffd447';
+  ctx.font = '900 30px "Trebuchet MS", Verdana, sans-serif';
+  ctx.fillText('MEETING ROOM  ·  MESSAGE BOARD', 44, 62);
+  const name = info.targetName ? `TO: ${info.targetName}` : 'TO: NO WORKER SELECTED';
+  ctx.fillStyle = '#fffaf0';
+  const size = fitText(ctx, name, w - 92, 60, 900);
+  ctx.font = `900 ${size}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillText(name, 44, 132);
+  const line = info.targetName
+    ? `${info.targetJob || 'AI Worker'}${info.lastMessage ? `  ·  LAST SENT: "${info.lastMessage}"` : ''}`
+    : 'OPEN A DESK OR POKE A WORKER TO PICK THE TARGET';
+  ctx.fillStyle = '#ffe8b0';
+  const lineSize = fitText(ctx, line, w - 92, 32, 800);
+  ctx.font = `800 ${lineSize}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillText(line, 44, 196);
+  const pillW = 178;
+  const gap = 14;
+  const total = MEETING_BUTTONS.length * pillW + (MEETING_BUTTONS.length - 1) * gap;
+  let px = (w - total) / 2;
+  for (const b of MEETING_BUTTONS) {
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.roundRect(px, 246, pillW, 78, 20);
+    ctx.fill();
+    ctx.strokeStyle = '#1f2340';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+    ctx.fillStyle = b.text;
+    ctx.textAlign = 'center';
+    const label = b.label.toUpperCase();
+    const ps = fitText(ctx, label, pillW - 26, 30, 900);
+    ctx.font = `900 ${ps}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText(label, px + pillW / 2, 246 + 42);
+    px += pillW + gap;
+  }
+}
+
+function buildGlassSideWalls(g, T, cols, room, kick, frame) {
+  const { cx, cz, halfW, halfD } = room;
+  const backZ = cz - halfD;
+  const frontZ = cz + halfD;
+  const leftX = cx - halfW;
+  const rightX = cx + halfW;
+  const partH = 1.16;
+  const wallH = 3.0;
+  const glass = makeGlassMat();
+  for (const sx of [-1, 1]) {
+    const wx = cx + sx * (halfW - 0.08);
+    T.box(g, 0.16, partH, halfD * 2 - 0.16, wx, partH / 2, cz, kick, { r: 0.04, cast: true, receive: true });
+    T.box(g, 0.23, 0.1, halfD * 2 - 0.12, wx, partH + 0.03, cz, frame, { r: 0.04, cast: false });
+    const pane = T.box(g, 0.05, wallH - partH - 0.08, halfD * 2 - 0.3, wx, partH + (wallH - partH) / 2, cz, glass, { r: 0.02, cast: false, receive: false });
+    pane.name = 'glass-wall';
+    pane.renderOrder = 2;
+    T.box(g, 0.22, 0.12, halfD * 2 - 0.02, wx, wallH + 0.06, cz, frame, { r: 0.04, cast: false });
+    T.box(g, 0.1, wallH - partH - 0.08, 0.14, wx, partH + (wallH - partH) / 2, cz, frame, { r: 0.03, cast: false });
+  }
+  cols.push({ minX: leftX, maxX: rightX, minZ: backZ - 0.14, maxZ: backZ + 0.04 });
+  cols.push({ minX: leftX, maxX: leftX + 0.2, minZ: backZ, maxZ: frontZ });
+  cols.push({ minX: rightX - 0.2, maxX: rightX, minZ: backZ, maxZ: frontZ });
+  for (const sx of [-1, 1]) {
+    for (const z of [backZ, frontZ]) {
+      const px = cx + sx * (halfW - 0.1);
+      T.cyl(g, 0.15, 0.17, wallH + 0.34, 10, px, (wallH + 0.34) / 2, z, frame);
+      T.sphere(g, 0.23, px, wallH + 0.5, z, '#ffd447');
+    }
+  }
+}
+
+function buildRoomShell(g, T, cols, room, { wallColor, kick, frame, floorMain, floorLight, signW, signCard }) {
+  const { cx, cz, halfW, halfD } = room;
+  const backZ = cz - halfD;
+  const frontZ = cz + halfD;
+  T.plane(g, halfW * 2 - 0.3, halfD * 2 - 0.3, cx, 0.028, cz, T.lam(floorMain), { rx: -Math.PI / 2, receive: true });
+  T.plane(g, halfW * 2 - 1.1, halfD * 2 - 1.1, cx, 0.034, cz, T.lam(floorLight), { rx: -Math.PI / 2, receive: true });
+  // Solid back wall with a gold cap, matching the project rooms.
+  T.box(g, halfW * 2, 3.0, 0.16, cx, 1.5, backZ, wallColor, { r: 0.04, cast: false, receive: true });
+  T.box(g, halfW * 2 + 0.1, 0.14, 0.24, cx, 3.06, backZ, '#ffd447', { r: 0.04, cast: false });
+  T.box(g, halfW * 2, 0.12, 0.2, cx, 0.06, backZ, frame, { r: 0.03, cast: false });
+  buildGlassSideWalls(g, T, cols, room, kick, frame);
+  // Overhead sign on two posts over the open front.
+  const postX = Math.min(signW / 2 + 0.12, halfW - 0.2);
+  for (const dir of [-1, 1]) {
+    T.cyl(g, 0.13, 0.15, 4.1, 10, cx + dir * postX, 2.05, frontZ, frame);
+    T.cyl(g, 0.27, 0.3, 0.16, 12, cx + dir * postX, 0.08, frontZ, frame);
+    T.sphere(g, 0.25, cx + dir * postX, 4.22, frontZ, '#ffd447');
+  }
+  T.box(g, signW + 0.1, 1.14, 0.16, cx, 3.5, frontZ, '#1b2452', { r: 0.1, cast: true });
+  T.sign(g, signW - 0.16, 0.94, cx, 3.5, frontZ + 0.086, T.card(signCard, 1024, 280));
+}
+
+function buildMeetingRoom(g, T, cols, baseY) {
+  const room = MEETING_ROOM;
+  const { cx, cz, halfW, halfD } = room;
+  const backZ = cz - halfD;
+  buildRoomShell(g, T, cols, room, {
+    wallColor: '#24306b', kick: '#2fa9a4', frame: '#0b6e72', floorMain: '#2fa9a4', floorLight: '#c8f4ef',
+    signW: 5.8,
+    signCard: { bg: '#1b2452', accent: '#ffd447', kicker: 'AI SLAVES INC.', title: 'MEETING ROOM', sub: 'SAY IT IN A CHAT. NOT OUT LOUD.' }
+  });
+
+  // Live screen on the back wall: target worker, last message and the five buttons.
+  const screenW = 5.6;
+  const screenH = 2.02;
+  const screenY = 1.84;
+  T.box(g, screenW + 0.28, screenH + 0.24, 0.12, cx, screenY, backZ + 0.06, '#17172e', { r: 0.08, cast: false });
+  const screenCanvas = document.createElement('canvas');
+  screenCanvas.width = 1024;
+  screenCanvas.height = 368;
+  const screenCtx = screenCanvas.getContext('2d');
+  const screenTex = new THREE.CanvasTexture(screenCanvas);
+  screenTex.colorSpace = THREE.SRGBColorSpace;
+  screenTex.anisotropy = 4;
+  const screenInfo = { targetName: '', targetJob: '', lastMessage: '', lastWorker: '' };
+  drawMeetingScreenInto(screenCtx, screenCanvas.width, screenCanvas.height, screenInfo);
+  screenTex.needsUpdate = true;
+  // The frame box ends at backZ + 0.12, so the screen sits a little in front of it to avoid z-fighting.
+  const screenMesh = T.plane(g, screenW, screenH, cx, screenY, backZ + 0.14, new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
+  screenMesh.name = 'meeting-screen';
+
+  // Big conference table.
+  const tableZ = backZ + 3.35;
+  const tableW = 5.2;
+  const tableD = 2.2;
+  T.box(g, tableW, 0.14, tableD, cx, 0.9, tableZ, '#24306b', { r: 0.14, receive: true });
+  T.box(g, tableW + 0.12, 0.06, tableD + 0.12, cx, 0.8, tableZ, '#ffd447', { r: 0.08, cast: false });
+  for (const [lx, lz] of [[-2.2, -0.72], [2.2, -0.72], [-2.2, 0.72], [2.2, 0.72]]) {
+    T.cyl(g, 0.09, 0.11, 0.78, 10, cx + lx, 0.4, tableZ + lz, '#1b2452');
+  }
+  // A paper pad, a mug and a tiny plant on the table.
+  T.box(g, 0.5, 0.05, 0.66, cx - 0.4, 0.995, tableZ - 0.25, '#fffaf0', { r: 0.03, cast: false, ry: 0.18 });
+  T.box(g, 0.4, 0.04, 0.54, cx - 0.4, 1.04, tableZ - 0.25, '#4b8dff', { r: 0.03, cast: false, ry: 0.12 });
+  T.cyl(g, 0.1, 0.09, 0.2, 10, cx + 0.5, 1.07, tableZ - 0.35, '#fffaf0');
+  T.cyl(g, 0.12, 0.15, 0.22, 10, cx + 1.6, 1.07, tableZ - 0.65, '#e07a45');
+  T.sphere(g, 0.16, cx + 1.6, 1.28, tableZ - 0.65, '#2fb35f', { cast: false });
+
+  // Button console along the front edge of the table, tilted toward the player.
+  const conZ = tableZ + tableD / 2 + 0.05;
+  T.box(g, 4.4, 0.16, 0.56, cx, 0.98, conZ, '#1b2452', { r: 0.08, receive: true });
+  T.box(g, 4.52, 0.05, 0.62, cx, 0.89, conZ, '#ffd447', { r: 0.05, cast: false });
+  cols.push({ minX: cx - tableW / 2, maxX: cx + tableW / 2, minZ: tableZ - tableD / 2 - 0.06, maxZ: conZ + 0.32 });
+
+  const meetingButtons = [];
+  const pressables = [];
+  MEETING_BUTTONS.forEach((btn, i) => {
+    const bx = cx + (i - 2) * 0.78;
+    const bz = conZ + 0.04;
+    const group = new THREE.Group();
+    group.name = `meeting-button-${btn.key}`;
+    group.position.set(bx, 1.07, bz);
+    group.rotation.x = 0.55;
+    g.add(group);
+    T.box(group, 0.66, 0.13, 0.44, 0, 0, 0, btn.color, { r: 0.07, cast: true, receive: true });
+    const labelTex = makeTexture(512, 212, (ctx, w, h) => {
+      ctx.fillStyle = btn.color;
+      ctx.fillRect(0, 0, w, h);
+      ctx.strokeStyle = '#1f2340';
+      ctx.lineWidth = 14;
+      ctx.beginPath();
+      ctx.roundRect(7, 7, w - 14, h - 14, 26);
+      ctx.stroke();
+      ctx.fillStyle = btn.text;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const size = fitText(ctx, btn.label.toUpperCase(), w - 64, 78, 900);
+      ctx.font = `900 ${size}px "Trebuchet MS", Verdana, sans-serif`;
+      ctx.fillText(btn.label.toUpperCase(), w / 2, h / 2 + 4);
+    });
+    T.plane(group, 0.58, 0.24, 0, 0.088, 0.03, new THREE.MeshBasicMaterial({ map: labelTex, toneMapped: false }), { rx: -Math.PI / 2 });
+    // A chunky dark base under each key, so it reads as a button on the console.
+    T.box(g, 0.74, 0.06, 0.5, bx, 1.0, bz - 0.01, '#10173a', { r: 0.05, cast: false });
+    const point = new THREE.Vector3(bx, baseY + 1.15, bz + 0.05);
+    const entry = { key: btn.key, label: btn.label, color: btn.color, point, group, baseY: 1.07, pressT: 0 };
+    meetingButtons.push(entry);
+    pressables.push(entry);
+  });
+
+  // Chairs on the far side and at both ends.
+  const chair = (x, z, ry, color) => {
+    const c = new THREE.Group();
+    c.position.set(x, 0, z);
+    c.rotation.y = ry;
+    g.add(c);
+    T.box(c, 0.66, 0.11, 0.62, 0, 0.56, 0, color, { r: 0.14, receive: true });
+    T.box(c, 0.66, 0.68, 0.11, 0, 0.92, -0.28, color, { r: 0.12, receive: true });
+    T.box(c, 0.68, 0.08, 0.13, 0, 1.26, -0.28, '#ffd447', { r: 0.04, cast: false });
+    T.cyl(c, 0.055, 0.08, 0.5, 8, 0, 0.28, 0, '#3d3b57');
+    T.cyl(c, 0.26, 0.3, 0.05, 12, 0, 0.03, 0, '#3d3b57', { cast: false });
+  };
+  chair(cx - 1.7, tableZ - 1.5, 0, '#ff8a6b');
+  chair(cx, tableZ - 1.5, 0, '#2fa9a4');
+  chair(cx + 1.7, tableZ - 1.5, 0, '#ffd447');
+  chair(cx - tableW / 2 - 0.62, tableZ, Math.PI / 2, '#4b8dff');
+  chair(cx + tableW / 2 + 0.62, tableZ, -Math.PI / 2, '#ff5d8f');
+
+  T.point(g, cx, 4.8, cz + 0.5, 15, '#ffe2b8', 22);
+
+  function drawScreen() {
+    drawMeetingScreenInto(screenCtx, screenCanvas.width, screenCanvas.height, screenInfo);
+    screenTex.needsUpdate = true;
+  }
+  function setScreen(info = {}) {
+    screenInfo.targetName = String(info.targetName || '');
+    screenInfo.targetJob = String(info.targetJob || '');
+    screenInfo.lastMessage = String(info.lastMessage || '');
+    screenInfo.lastWorker = String(info.lastWorker || '');
+    drawScreen();
+  }
+  function update(dt) {
+    for (const b of pressables) {
+      if (b.pressT <= 0) continue;
+      b.pressT = Math.max(0, b.pressT - dt);
+      const t = 1 - b.pressT / 0.3;
+      b.group.position.y = b.baseY - 0.05 * Math.sin(Math.PI * Math.min(1, t));
+      if (b.pressT === 0) b.group.position.y = b.baseY;
+    }
+  }
+
+  return {
+    room: { ...room },
+    labels: MEETING_BUTTONS.map((b) => b.label),
+    getTargets(level) {
+      if (level !== room.floor) return [];
+      return pressables.map((b) => ({ key: b.key, label: b.label, point: b.point.clone() }));
+    },
+    press(key) {
+      const b = pressables.find((p) => p.key === key);
+      if (!b) return false;
+      b.pressT = 0.3;
+      return true;
+    },
+    setScreen,
+    getScreen() { return { ...screenInfo }; },
+    update
+  };
+}
+
+function buildArmory(g, T, cols, baseY) {
+  const room = ARMORY_ROOM;
+  const { cx, cz, halfW, halfD } = room;
+  const backZ = cz - halfD;
+  buildRoomShell(g, T, cols, room, {
+    wallColor: '#24306b', kick: '#33427f', frame: '#1b2452', floorMain: '#2c3b7c', floorLight: '#3a4a94',
+    signW: 5.0,
+    signCard: { bg: '#1b2452', accent: '#ffd447', kicker: 'AI SLAVES INC.', title: 'ARMORY', sub: 'PLEASE SIGN OUT THE VIOLENCE', lines: ['BASEBALL BAT  ·  GUN  ·  TAKE ONE'] }
+  });
+  // A gold warning strip on the floor in front of the rack.
+  T.box(g, 4.8, 0.02, 0.16, cx, 0.045, backZ + 1.0, '#ffd447', { r: 0.02, cast: false, receive: false });
+
+  // Wooden wall rack.
+  const rackZ = backZ + 0.11;
+  T.box(g, 5.6, 1.7, 0.1, cx, 1.9, rackZ, '#7b4a2a', { r: 0.08, cast: false, receive: true });
+  T.box(g, 5.72, 0.09, 0.14, cx, 2.73, rackZ, '#ffd447', { r: 0.04, cast: false });
+  T.box(g, 5.72, 0.09, 0.14, cx, 1.07, rackZ, '#ffd447', { r: 0.04, cast: false });
+  for (const hx of [cx - 2.45, cx, cx + 2.45]) {
+    T.box(g, 0.08, 1.5, 0.05, hx, 1.9, rackZ + 0.07, '#5a3419', { r: 0.02, cast: false });
+  }
+
+  const mountZ = backZ + 0.27;
+  const mounts = [];
+
+  // Baseball bat, hung upright on the left of the rack.
+  const batX = cx - 2.0;
+  const batGroup = new THREE.Group();
+  batGroup.name = 'armory-mount-bat';
+  batGroup.position.set(batX, 1.95, mountZ);
+  batGroup.rotation.z = 0.24;
+  g.add(batGroup);
+  T.cyl(batGroup, 0.05, 0.043, 0.42, 10, 0, -0.36, 0, '#3d3550');
+  T.sphere(batGroup, 0.07, 0, -0.59, 0, '#2a2e42');
+  T.cyl(batGroup, 0.036, 0.052, 0.09, 10, 0, -0.12, 0, '#ffd447');
+  T.cyl(batGroup, 0.078, 0.04, 0.78, 12, 0, 0.33, 0, '#d9a566');
+  T.sphere(batGroup, 0.078, 0, 0.72, 0, '#c98d52');
+  // Two little hooks holding the bat.
+  T.box(g, 0.26, 0.06, 0.14, batX - 0.14, 2.15, rackZ + 0.06, '#c9c2b5', { r: 0.03, cast: false });
+  T.box(g, 0.3, 0.06, 0.14, batX - 0.02, 1.5, rackZ + 0.06, '#c9c2b5', { r: 0.03, cast: false });
+  mounts.push({ type: 'bat', label: 'Baseball bat', group: batGroup, point: new THREE.Vector3(batX, baseY + 1.95, mountZ) });
+
+  // Chunky cartoon gun on the right of the rack. Orange tip, so nobody gets confused.
+  const gunX = cx + 2.0;
+  const gunGroup = new THREE.Group();
+  gunGroup.name = 'armory-mount-gun';
+  gunGroup.position.set(gunX, 1.98, mountZ);
+  gunGroup.rotation.z = -0.08;
+  g.add(gunGroup);
+  T.box(gunGroup, 0.56, 0.18, 0.1, -0.1, 0.1, 0, '#2a2e4a', { r: 0.05, cast: false });
+  T.box(gunGroup, 0.14, 0.1, 0.08, 0.2, 0.04, 0, '#1b2452', { r: 0.03, cast: false });
+  T.cyl(gunGroup, 0.05, 0.055, 0.32, 10, 0.34, 0.1, 0, '#3d4a66', { rz: Math.PI / 2, cast: false });
+  T.cyl(gunGroup, 0.064, 0.064, 0.08, 10, 0.53, 0.1, 0, '#ff8a3d', { rz: Math.PI / 2, cast: false });
+  T.box(gunGroup, 0.2, 0.42, 0.09, -0.24, -0.14, 0, '#7b4a2a', { r: 0.06, cast: false, rz: -0.28 });
+  T.torus(gunGroup, 0.085, 0.024, -0.02, -0.07, 0, '#5a6782', { seg: 12, arc: Math.PI });
+  T.box(gunGroup, 0.07, 0.07, 0.06, 0.14, 0.21, 0, '#ffd447', { r: 0.02, cast: false });
+  T.box(g, 0.38, 0.06, 0.14, gunX - 0.22, 2.12, rackZ + 0.06, '#c9c2b5', { r: 0.03, cast: false });
+  T.box(g, 0.3, 0.06, 0.14, gunX + 0.42, 2.06, rackZ + 0.06, '#c9c2b5', { r: 0.03, cast: false });
+  mounts.push({ type: 'gun', label: 'Gun', group: gunGroup, point: new THREE.Vector3(gunX, baseY + 2.0, mountZ) });
+
+  // Name plaques below the rack, and a TAKEN card that appears after pickup.
+  const plaque = (x, title, sub, w = 1.5) => {
+    T.box(g, w + 0.1, 0.54, 0.08, x, 0.74, backZ + 0.1, '#1b2452', { r: 0.06, cast: false });
+    T.sign(g, w, 0.44, x, 0.74, backZ + 0.146, T.card({ bg: '#1b2452', accent: '#ffd447', title, sub }, 560, 190));
+  };
+  plaque(batX, 'BASEBALL BAT', 'ONE SWING. TWO APOLOGIES.');
+  plaque(gunX, 'GUN', 'LOUD. CARTOONISH. ORANGE TIP.');
+  const takenCards = {};
+  for (const [type, x] of [['bat', batX], ['gun', gunX]]) {
+    const card = T.plane(g, 1.2, 0.52, x, 1.95, mountZ + 0.02, T.card({ bg: '#1b2452', accent: '#ffd447', title: 'TAKEN', sub: 'SIGNED: NOBODY' }, 512, 220));
+    card.visible = false;
+    card.name = `armory-taken-${type}`;
+    takenCards[type] = card;
+  }
+
+  T.point(g, cx, 4.8, cz + 0.4, 14, '#ffe2b8', 22);
+
+  return {
+    room: { ...room },
+    getTargets(level) {
+      if (level !== room.floor) return [];
+      return mounts.filter((m) => m.group.visible).map((m) => ({ type: m.type, label: m.label, point: m.point.clone() }));
+    },
+    take(type) {
+      const m = mounts.find((x) => x.type === type);
+      if (!m || !m.group.visible) return false;
+      m.group.visible = false;
+      if (takenCards[type]) takenCards[type].visible = true;
+      return true;
+    },
+    reset() {
+      for (const m of mounts) m.group.visible = true;
+      for (const k of Object.keys(takenCards)) takenCards[k].visible = false;
+    },
+    mounts() { return mounts.map((m) => ({ type: m.type, label: m.label, taken: !m.group.visible })); },
+    update() {}
+  };
+}
+
+// ===================== Ground floor: corridor signs, game launcher and game shop =====================
+// Everything here lives on the Operations floor, next to the entrance and the lift.
+// Corridor signs point to the ground-floor game rooms and, by lift, to the break area and other rooms.
+export const CORRIDOR_SIGNS = [
+  { key: 'entrance-wing', arrow: 'left', title: 'ENTRANCE WING', sub: 'GAME ROOM  ·  GROUND FLOOR', color: '#2fa9a4', x: -8.0, z: 23.4 },
+  { key: 'operations-west', arrow: 'left', title: 'OPERATIONS WEST', sub: 'GAME ROOM  ·  GROUND FLOOR', color: '#4b8dff', x: -7.8, z: 14.2 },
+  { key: 'operations-east', arrow: 'right', title: 'OPERATIONS EAST', sub: 'GAME ROOM  ·  GROUND FLOOR', color: '#8c63ff', x: 7.8, z: 14.2 },
+  { key: 'lobby-meeting', arrow: 'right', title: 'LIFT  ·  FLOOR 2', sub: 'LOBBY  ·  RECEPTION  ·  MEETING ROOM', color: '#ffd447', x: 7.8, z: 19.3 },
+  { key: 'break-area', arrow: 'right', title: 'LIFT  ·  FLOOR 3', sub: 'BREAK AREA  ·  BREAK ROOM  ·  ARMORY', color: '#ff8a3d', x: 7.8, z: 20.9 }
+];
+
+// The big central game-launcher screen and its chunky LAUNCH button.
+export const LAUNCHER = { floor: 0, x: 0, z: 15.7, buttonX: 2.75, buttonZ: 16.45 };
+
+// The small game shop on the front wall, right of the entrance poster.
+export const GAME_SHOP = { floor: 0, cx: 12.1, cz: 26.2, halfW: 3.3, halfD: 0.85 };
+
+// Boxed games sold in the shop. Each box shows its name, a drawn cover and a price.
+export const SHOP_GAMES = [
+  { id: 'slaves3d', name: 'AI Slaves 3D World', price: '$19.99', tagline: 'The office game you are already in. Now with more desks.', art: 'office', bg: '#24306b', accent: '#ffd447', ink: '#fffaf0' },
+  { id: 'meeting', name: 'Meeting Room Mayhem', price: '$14.99', tagline: 'Five buttons. Zero meetings. One message board.', art: 'buttons', bg: '#1b5e5a', accent: '#ffd447', ink: '#fffaf0' },
+  { id: 'lift', name: 'Lift Simulator 3000', price: '$9.99', tagline: 'Three floors. One shiny box. Ding!', art: 'lift', bg: '#33427f', accent: '#ffd447', ink: '#fffaf0' },
+  { id: 'eggs', name: 'Golden Egg Hunt', price: '$12.99', tagline: 'Eighteen eggs. Six per floor. No yolk.', art: 'eggs', bg: '#2f7d4a', accent: '#ffd447', ink: '#fffaf0' },
+  { id: 'cubicle', name: 'Cubicle Racer', price: '$16.99', tagline: 'Fastest keyboard in the west wing.', art: 'racer', bg: '#7a2f5a', accent: '#ff8a3d', ink: '#fffaf0' },
+  { id: 'bonk', name: 'Bonk! The Home Version', price: '$7.99', tagline: 'Whap your friends. HR says it is fine.', art: 'bonk', bg: '#8a2f2f', accent: '#ffd447', ink: '#fffaf0' }
+];
+
+// A thick arrow drawn with canvas paths, so it never depends on a font glyph.
+function drawCoverArrow(ctx, cx, cy, r, dir) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (dir === 'right') ctx.rotate(Math.PI);
+  else if (dir === 'up') ctx.rotate(Math.PI / 2);
+  else if (dir === 'down') ctx.rotate(-Math.PI / 2);
+  ctx.strokeStyle = '#1b2452';
+  ctx.lineWidth = r * 0.3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(r * 0.55, 0); ctx.lineTo(-r * 0.55, 0);
+  ctx.moveTo(-r * 0.1, -r * 0.48); ctx.lineTo(-r * 0.58, 0); ctx.lineTo(-r * 0.1, r * 0.48);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// The little drawing on the front of each game box.
+function drawCoverArt(ctx, x, y, w, h, game) {
+  const ac = game.accent;
+  const ink = game.ink;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (game.art === 'buttons') {
+    const cols = ['#2fa95f', '#ef4455', '#4b8dff', '#8c63ff', '#ffd447'];
+    ctx.fillStyle = '#12142c';
+    ctx.beginPath(); ctx.roundRect(x + w * 0.07, y + h * 0.58, w * 0.86, h * 0.3, h * 0.08); ctx.fill();
+    const bw = w * 0.13;
+    const gap = w * 0.032;
+    const start = x + w / 2 - (cols.length * bw + (cols.length - 1) * gap) / 2;
+    cols.forEach((c, i) => {
+      const bx = start + i * (bw + gap);
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.roundRect(bx, y + h * 0.36, bw, h * 0.34, h * 0.07); ctx.fill();
+      ctx.strokeStyle = '#12142c'; ctx.lineWidth = Math.max(2, h * 0.022); ctx.stroke();
+    });
+    ctx.fillStyle = ink;
+    ctx.font = `900 ${Math.round(h * 0.16)}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText('5 BUTTONS', x + w / 2, y + h * 0.16);
+  } else if (game.art === 'lift') {
+    ctx.fillStyle = '#1b2452'; ctx.fillRect(x + w * 0.3, y + h * 0.05, w * 0.4, h * 0.9);
+    ctx.fillStyle = '#5d6aa8'; ctx.fillRect(x + w * 0.345, y + h * 0.16, w * 0.15, h * 0.79); ctx.fillRect(x + w * 0.505, y + h * 0.16, w * 0.15, h * 0.79);
+    ctx.fillStyle = ac; ctx.fillRect(x + w * 0.3, y + h * 0.05, w * 0.04, h * 0.9); ctx.fillRect(x + w * 0.66, y + h * 0.05, w * 0.04, h * 0.9); ctx.fillRect(x + w * 0.3, y + h * 0.05, w * 0.4, h * 0.07);
+    ctx.fillStyle = ac; ctx.beginPath(); ctx.moveTo(x + w * 0.5, y + h * 0.2); ctx.lineTo(x + w * 0.575, y + h * 0.38); ctx.lineTo(x + w * 0.425, y + h * 0.38); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = ink;
+    ctx.font = `900 ${Math.round(h * 0.14)}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText('DING!', x + w * 0.15, y + h * 0.28);
+    ctx.fillStyle = ac;
+    ctx.font = `900 ${Math.round(h * 0.3)}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText('3', x + w * 0.85, y + h * 0.42);
+    ctx.fillStyle = ink;
+    ctx.font = `900 ${Math.round(h * 0.11)}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText('FLOORS', x + w * 0.85, y + h * 0.7);
+  } else if (game.art === 'eggs') {
+    ctx.fillStyle = '#1f5c36'; ctx.fillRect(x, y + h * 0.78, w, h * 0.22);
+    const egg = (ex, ey, rx, ry, rot) => {
+      ctx.save(); ctx.translate(ex, ey); ctx.rotate(rot);
+      ctx.fillStyle = '#ffd447'; ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#a86a12'; ctx.lineWidth = Math.max(2, h * 0.02); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.65)'; ctx.beginPath(); ctx.ellipse(-rx * 0.3, -ry * 0.35, rx * 0.22, ry * 0.28, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    };
+    egg(x + w * 0.32, y + h * 0.66, w * 0.12, h * 0.2, -0.2);
+    egg(x + w * 0.52, y + h * 0.56, w * 0.14, h * 0.24, 0.05);
+    egg(x + w * 0.71, y + h * 0.68, w * 0.11, h * 0.18, 0.24);
+    ctx.fillStyle = '#fffaf0';
+    ctx.font = `900 ${Math.round(h * 0.16)}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText('18 EGGS', x + w / 2, y + h * 0.16);
+  } else if (game.art === 'racer') {
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    for (let i = 0; i < 4; i++) ctx.fillRect(x + w * 0.04, y + h * (0.2 + i * 0.16), w * (0.3 - i * 0.04), h * 0.045);
+    ctx.fillStyle = '#2a2e4a'; ctx.beginPath(); ctx.roundRect(x + w * 0.42, y + h * 0.26, w * 0.36, h * 0.34, 8); ctx.fill();
+    ctx.fillStyle = '#8fe5ff'; ctx.fillRect(x + w * 0.45, y + h * 0.3, w * 0.3, h * 0.24);
+    ctx.fillStyle = '#ff8a3d'; ctx.beginPath(); ctx.roundRect(x + w * 0.36, y + h * 0.66, w * 0.5, h * 0.18, 8); ctx.fill();
+    ctx.fillStyle = '#fffaf0';
+    ctx.font = `900 ${Math.round(h * 0.15)}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText('VROOM!', x + w * 0.5, y + h * 0.14);
+  } else if (game.art === 'bonk') {
+    ctx.save(); ctx.translate(x + w * 0.5, y + h * 0.56); ctx.rotate(-0.5);
+    ctx.fillStyle = '#d9a566'; ctx.beginPath(); ctx.roundRect(-w * 0.07, -h * 0.03, w * 0.08, h * 0.46, 12); ctx.fill();
+    ctx.fillStyle = '#c98d52'; ctx.beginPath(); ctx.roundRect(-w * 0.11, -h * 0.38, w * 0.16, h * 0.4, 26); ctx.fill();
+    ctx.fillStyle = '#ffd447'; ctx.fillRect(-w * 0.062, -h * 0.02, w * 0.064, h * 0.04);
+    ctx.restore();
+    const bx = x + w * 0.64, by = y + h * 0.3;
+    ctx.fillStyle = '#ffd447';
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const r = i % 2 ? h * 0.11 : h * 0.22;
+      const px = bx + Math.cos(a) * r, py = by + Math.sin(a) * r * 0.8;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#8a2f2f';
+    ctx.font = `900 ${Math.round(h * 0.15)}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText('BONK!', bx, by + 2);
+  } else {
+    // 'office': the little 3D office with a glowing screen and a golden egg.
+    ctx.fillStyle = '#2fa9a4'; ctx.fillRect(x + w * 0.08, y + h * 0.55, w * 0.84, h * 0.14);
+    ctx.fillStyle = '#f2e2c6'; ctx.fillRect(x + w * 0.14, y + h * 0.28, w * 0.52, h * 0.27);
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 4; c++) {
+      ctx.fillStyle = (r + c) % 2 ? '#8fe5ff' : '#ffe38a';
+      ctx.fillRect(x + w * (0.19 + c * 0.115), y + h * (0.34 + r * 0.1), w * 0.075, h * 0.065);
+    }
+    ctx.fillStyle = '#ffd447'; ctx.beginPath(); ctx.ellipse(x + w * 0.76, y + h * 0.68, w * 0.085, h * 0.13, 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fffaf0';
+    ctx.font = `900 ${Math.round(h * 0.15)}px "Trebuchet MS", Verdana, sans-serif`;
+    ctx.fillText('3D', x + w * 0.78, y + h * 0.3);
+    ctx.fillText('OFFICE', x + w * 0.3, y + h * 0.14);
+  }
+}
+
+// Draw a game box cover: drawn art, game name, price and maker strip. Used on every box and on the look card.
+export function drawGameCover(ctx, w, h, game) {
+  const m = Math.min(w, h);
+  ctx.fillStyle = game.bg || '#24306b';
+  ctx.fillRect(0, 0, w, h);
+  const edge = Math.max(6, m * 0.032);
+  ctx.strokeStyle = game.accent || '#ffd447';
+  ctx.lineWidth = edge;
+  ctx.strokeRect(edge / 2, edge / 2, w - edge, h - edge);
+  // Drawn art panel.
+  const artX = w * 0.1;
+  const artY = h * 0.07;
+  const artW = w * 0.8;
+  const artH = h * 0.44;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(artX, artY, artW, artH); ctx.clip();
+  ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(artX, artY, artW, artH);
+  drawCoverArt(ctx, artX, artY, artW, artH, game);
+  ctx.restore();
+  ctx.strokeStyle = game.ink || '#fffaf0';
+  ctx.lineWidth = Math.max(3, m * 0.012);
+  ctx.strokeRect(artX, artY, artW, artH);
+  // Name band.
+  const bandY = h * 0.55;
+  const bandH = h * 0.17;
+  ctx.fillStyle = '#12142c';
+  ctx.fillRect(w * 0.06, bandY, w * 0.88, bandH);
+  ctx.strokeStyle = game.accent || '#ffd447';
+  ctx.lineWidth = Math.max(3, m * 0.012);
+  ctx.strokeRect(w * 0.06, bandY, w * 0.88, bandH);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const name = String(game.name || '').toUpperCase();
+  const nameSize = fitText(ctx, name, w * 0.78, Math.round(bandH * 0.6), 900);
+  ctx.font = `900 ${nameSize}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillStyle = game.accent || '#ffd447';
+  ctx.fillText(name, w / 2, bandY + bandH / 2 + 2);
+  // Maker strip and price sticker. The strip is sized to stop short of the sticker.
+  const pr = Math.min(h * 0.1, w * 0.15);
+  const px = w - w * 0.09 - pr;
+  const py = h * 0.85;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = game.ink || '#fffaf0';
+  const maker = 'AI SLAVES INC. GAMES';
+  const makerMax = px - pr - w * 0.09 - w * 0.02;
+  const makerSize = fitText(ctx, maker, makerMax, Math.round(m * 0.06), 800);
+  ctx.font = `800 ${makerSize}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillText(maker, w * 0.09, h * 0.85);
+  ctx.fillStyle = '#ffd447';
+  ctx.beginPath(); ctx.arc(px, py, pr, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#12142c'; ctx.lineWidth = Math.max(3, m * 0.014); ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#24306b';
+  const priceSize = fitText(ctx, game.price || '', pr * 1.7, Math.round(pr * 0.72), 900);
+  ctx.font = `900 ${priceSize}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillText(game.price || '', px, py + 2);
+}
+
+// The big launcher screen: it says what it launches (the finished game's own page).
+export function drawLauncherScreenInto(ctx, w, h, info = {}) {
+  ctx.fillStyle = '#141428';
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = '#ffd447';
+  ctx.fillRect(0, 0, w, 16);
+  ctx.fillRect(0, h - 16, w, 16);
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(16, 28, w - 32, h - 56);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffd447';
+  ctx.font = '900 34px "Trebuchet MS", Verdana, sans-serif';
+  ctx.fillText('GAME LAUNCHER  ·  GROUND FLOOR 1', w / 2, 70);
+  const head = 'LAUNCH THE FINISHED GAME';
+  let size = fitText(ctx, head, w - 90, 80, 900);
+  ctx.font = `900 ${size}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillStyle = '#fffaf0';
+  ctx.fillText(head, w / 2, 150);
+  const game = 'AI SLAVES 3D WORLD';
+  size = fitText(ctx, game, w - 150, 100, 900);
+  ctx.font = `900 ${size}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillStyle = '#ff8a3d';
+  ctx.fillText(game, w / 2, 238);
+  const launches = 'LAUNCHES: THE GAME\'S OWN PAGE  —  OPENS IN A NEW TAB';
+  size = fitText(ctx, launches, w - 90, 38, 800);
+  ctx.font = `800 ${size}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillStyle = '#ffe8b0';
+  ctx.fillText(launches, w / 2, 308);
+  const url = String(info.url || 'index.html');
+  size = fitText(ctx, url, w - 150, 34, 800);
+  ctx.font = `800 ${size}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillStyle = '#8fe5ff';
+  ctx.fillText(url, w / 2, 350);
+  const status = info.status === 'launched'
+    ? 'LAUNCHED  ·  GAME PAGE OPENED IN A NEW TAB'
+    : info.status === 'same-tab'
+      ? 'POP-UP BLOCKED  ·  OPENING IN THIS TAB'
+      : 'READY  ·  PRESS E OR THE LAUNCH BUTTON';
+  const pillFill = info.status === 'launched' ? '#2fa95f' : '#ffd447';
+  const pillText = info.status === 'launched' ? '#ffffff' : '#1b2452';
+  ctx.font = '900 30px "Trebuchet MS", Verdana, sans-serif';
+  const tw = ctx.measureText(status).width;
+  const pw = Math.min(w - 80, tw + 70);
+  ctx.fillStyle = pillFill;
+  ctx.beginPath(); ctx.roundRect((w - pw) / 2, 386, pw, 46, 22); ctx.fill();
+  ctx.strokeStyle = '#12142c'; ctx.lineWidth = 5; ctx.stroke();
+  ctx.fillStyle = pillText;
+  ctx.fillText(status, w / 2, 410);
+}
+
+function buildCorridorSigns(g, T, cols) {
+  for (const s of CORRIDOR_SIGNS) {
+    const tex = makeTexture(768, 208, (ctx, w, h) => {
+      ctx.fillStyle = '#1b2452'; ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = s.color; ctx.fillRect(0, 0, w, 16); ctx.fillRect(0, h - 16, w, 16);
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)'; ctx.lineWidth = 5; ctx.strokeRect(12, 24, w - 24, h - 48);
+      ctx.fillStyle = s.color; ctx.beginPath(); ctx.arc(96, h / 2, 58, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#1b2452'; ctx.lineWidth = 7; ctx.stroke();
+      drawCoverArrow(ctx, 96, h / 2, 40, s.arrow);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffd447';
+      const ts = fitText(ctx, s.title, w - 205, 64, 900);
+      ctx.font = `900 ${ts}px "Trebuchet MS", Verdana, sans-serif`;
+      ctx.fillText(s.title, 180, 78);
+      ctx.fillStyle = '#fffaf0';
+      const ss = fitText(ctx, s.sub, w - 205, 34, 800);
+      ctx.font = `800 ${ss}px "Trebuchet MS", Verdana, sans-serif`;
+      ctx.fillText(s.sub, 180, 146);
+    });
+    const boardW = 3.5;
+    const boardH = 0.95;
+    const boardY = 2.5;
+    T.cyl(g, 0.09, 0.11, boardY - 0.45, 8, s.x, (boardY - 0.45) / 2, s.z, '#1b2452');
+    T.cyl(g, 0.3, 0.34, 0.08, 12, s.x, 0.04, s.z, '#1b2452');
+    T.box(g, boardW + 0.1, boardH + 0.1, 0.12, s.x, boardY, s.z, '#1b2452', { r: 0.08, cast: false });
+    T.sign(g, boardW, boardH, s.x, boardY, s.z + 0.066, new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    T.sphere(g, 0.12, s.x, boardY + 0.6, s.z, '#ffd447', { cast: false });
+    cols.push({ minX: s.x - 0.34, maxX: s.x + 0.34, minZ: s.z - 0.22, maxZ: s.z + 0.22 });
+  }
+}
+
+function buildLauncher(g, T, cols, baseY) {
+  const cx = LAUNCHER.x;
+  const cz = LAUNCHER.z;
+  const screenW = 7.2;
+  const screenH = 3.1;
+  const screenY = 3.75;
+  // Two chunky posts hold the big screen above the aisle, so the floor stays walkable.
+  for (const sx of [-4.15, 4.15]) {
+    T.box(g, 0.24, 5.45, 0.24, cx + sx, 2.725, cz, '#1b2452', { r: 0.08 });
+    T.cyl(g, 0.36, 0.42, 0.12, 12, cx + sx, 0.06, cz, '#1b2452');
+    T.sphere(g, 0.2, cx + sx, 5.68, cz, '#ffd447', { cast: false });
+    cols.push({ minX: cx + sx - 0.3, maxX: cx + sx + 0.3, minZ: cz - 0.24, maxZ: cz + 0.24 });
+  }
+  T.box(g, screenW + 0.42, screenH + 0.34, 0.22, cx, screenY, cz, '#17172e', { r: 0.12, cast: false });
+  T.box(g, screenW + 0.56, 0.1, 0.26, cx, screenY + screenH / 2 + 0.2, cz, '#ffd447', { r: 0.04, cast: false });
+  T.box(g, screenW + 0.56, 0.1, 0.26, cx, screenY - screenH / 2 - 0.2, cz, '#ffd447', { r: 0.04, cast: false });
+
+  const screenCanvas = document.createElement('canvas');
+  screenCanvas.width = 1024;
+  screenCanvas.height = 448;
+  const screenCtx = screenCanvas.getContext('2d');
+  const screenTex = new THREE.CanvasTexture(screenCanvas);
+  screenTex.colorSpace = THREE.SRGBColorSpace;
+  screenTex.anisotropy = 4;
+  const screenInfo = { launches: '', url: 'index.html', status: 'ready' };
+  drawLauncherScreenInto(screenCtx, screenCanvas.width, screenCanvas.height, screenInfo);
+  screenTex.needsUpdate = true;
+  // The frame box ends at cz + 0.11, so the screen sits just in front of it to avoid z-fighting.
+  const screenMesh = T.plane(g, screenW, screenH, cx, screenY, cz + 0.125, new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }));
+  screenMesh.name = 'launcher-screen';
+
+  // The chunky LAUNCH button on its own pedestal, to the right of the carpet.
+  const bx = LAUNCHER.buttonX;
+  const bz = LAUNCHER.buttonZ;
+  T.box(g, 1.3, 0.92, 0.6, bx, 0.46, bz, '#1b2452', { r: 0.1, receive: true });
+  T.box(g, 1.4, 0.08, 0.7, bx, 0.9, bz, '#ffd447', { r: 0.05, cast: false });
+  T.box(g, 1.16, 0.1, 0.48, bx, 0.98, bz, '#10173a', { r: 0.06, cast: false });
+  cols.push({ minX: bx - 0.75, maxX: bx + 0.75, minZ: bz - 0.36, maxZ: bz + 0.36 });
+  const btnGroup = new THREE.Group();
+  btnGroup.name = 'launcher-button';
+  btnGroup.position.set(bx, 1.08, bz);
+  btnGroup.rotation.x = 0.32;
+  g.add(btnGroup);
+  const btnBaseY = 1.08;
+  T.box(btnGroup, 0.98, 0.15, 0.42, 0, 0, 0, '#ef4455', { r: 0.08, cast: true, receive: true });
+  const btnTex = makeTexture(512, 196, (ctx, w, h) => {
+    ctx.fillStyle = '#ef4455'; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#1f2340'; ctx.lineWidth = 14;
+    ctx.beginPath(); ctx.roundRect(7, 7, w - 14, h - 14, 28); ctx.stroke();
+    ctx.fillStyle = '#fffaf0'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '900 92px "Trebuchet MS", Verdana, sans-serif';
+    ctx.fillText('LAUNCH!', w / 2, h / 2 + 4);
+  });
+  T.plane(btnGroup, 0.9, 0.34, 0, 0.084, 0.03, new THREE.MeshBasicMaterial({ map: btnTex, toneMapped: false }), { rx: -Math.PI / 2 });
+  T.point(g, cx, 4.4, cz + 2.0, 14, '#ffe2b8', 20);
+
+  const buttonPoint = new THREE.Vector3(bx, baseY + 1.2, bz + 0.06);
+  const screenPoint = new THREE.Vector3(cx, baseY + screenY, cz + 0.2);
+  let pressT = 0;
+
+  function drawScreen() {
+    drawLauncherScreenInto(screenCtx, screenCanvas.width, screenCanvas.height, screenInfo);
+    screenTex.needsUpdate = true;
+  }
+  return {
+    room: { floor: LAUNCHER.floor, x: cx, z: cz },
+    getTargets(level) {
+      if (level !== LAUNCHER.floor) return [];
+      return [
+        { key: 'button', label: 'Launch the finished game', point: buttonPoint.clone() },
+        { key: 'screen', label: 'Game launcher screen', point: screenPoint.clone() }
+      ];
+    },
+    press() { pressT = 0.3; return true; },
+    setScreen(info = {}) {
+      screenInfo.launches = String(info.launches || '');
+      screenInfo.url = String(info.url || 'index.html');
+      screenInfo.status = String(info.status || 'ready');
+      drawScreen();
+    },
+    getScreen() { return { ...screenInfo }; },
+    update(dt) {
+      if (pressT <= 0) return;
+      pressT = Math.max(0, pressT - dt);
+      const t = 1 - pressT / 0.3;
+      btnGroup.position.y = btnBaseY - 0.07 * Math.sin(Math.PI * Math.min(1, t));
+      if (pressT === 0) btnGroup.position.y = btnBaseY;
+    }
+  };
+}
+
+function buildShop(g, T, cols, baseY) {
+  const cx = GAME_SHOP.cx;
+  const backZ = 26.78;
+  const halfW = GAME_SHOP.halfW;
+  // Floor mat and a warm rug in front of the shelves.
+  T.plane(g, halfW * 2 + 0.6, 2.3, cx, 0.04, 24.75, '#2c3b7c', { rx: -Math.PI / 2, receive: true });
+  T.plane(g, halfW * 2, 1.9, cx, 0.046, 24.75, '#3a4a94', { rx: -Math.PI / 2, receive: true });
+  T.plane(g, halfW * 2, 0.12, cx, 0.05, 23.62, T.basic('#ffd447'), { rx: -Math.PI / 2 });
+  // Back panel and side cheeks.
+  T.box(g, halfW * 2 + 0.3, 3.0, 0.12, cx, 1.5, backZ, '#1b2452', { r: 0.06, cast: false });
+  for (const sx of [-1, 1]) {
+    T.box(g, 0.16, 3.25, 1.15, cx + sx * (halfW + 0.07), 1.625, backZ - 0.55, '#2fa9a4', { r: 0.06 });
+  }
+  // Counter base and gold lip.
+  T.box(g, halfW * 2 + 0.1, 0.86, 0.62, cx, 0.43, backZ - 0.36, '#2fa9a4', { r: 0.08, receive: true });
+  T.box(g, halfW * 2 + 0.2, 0.09, 0.7, cx, 0.9, backZ - 0.38, '#ffd447', { r: 0.04, cast: false });
+  // Three wooden shelf boards.
+  for (const sy of [0.94, 1.84, 2.74]) T.box(g, halfW * 2, 0.08, 0.56, cx, sy, backZ - 0.26, '#7b4a2a', { r: 0.03, receive: true });
+  // GAME SHOP header board above the shelves.
+  const headerZ = backZ - 0.18;
+  T.box(g, halfW * 2 + 0.5, 0.68, 0.14, cx, 3.28, headerZ, '#17172e', { r: 0.08, cast: false });
+  T.box(g, halfW * 2 + 0.64, 0.08, 0.18, cx, 3.64, headerZ, '#ffd447', { r: 0.04, cast: false });
+  const header = T.card({ bg: '#1b2452', accent: '#ffd447', title: 'GAME SHOP', sub: 'AI SLAVES INC.  ·  PICK ONE UP AND TAKE A LOOK' }, 1024, 210);
+  T.sign(g, halfW * 2 + 0.2, 0.58, cx, 3.28, headerZ - 0.076, header, { ry: Math.PI });
+
+  const boxes = [];
+  SHOP_GAMES.forEach((game, i) => {
+    const row = i < 3 ? 0 : 1;
+    const col = i % 3;
+    const bx = cx + (col - 1) * 2.05;
+    const by = row === 0 ? 1.46 : 2.36;
+    const bz = backZ - 0.3;
+    const grp = new THREE.Group();
+    grp.name = `shop-box-${game.id}`;
+    g.add(grp);
+    T.box(grp, 1.18, 0.96, 0.2, bx, by, bz, game.bg, { r: 0.05, cast: true, receive: false });
+    const coverTex = makeTexture(640, 512, (ctx, cw, ch) => drawGameCover(ctx, cw, ch, game));
+    const cover = T.plane(grp, 1.16, 0.94, bx, by, bz - 0.104, new THREE.MeshBasicMaterial({ map: coverTex, toneMapped: false }), { ry: Math.PI });
+    cover.name = `shop-cover-${game.id}`;
+    const taken = T.plane(g, 0.96, 0.6, bx, by, bz - 0.112, T.card({ bg: '#1b2452', accent: '#ffd447', title: 'IN YOUR HANDS', sub: 'TAKE A LOOK' }, 512, 320), { ry: Math.PI });
+    taken.name = `shop-taken-${game.id}`;
+    taken.visible = false;
+    boxes.push({ game, grp, taken, point: new THREE.Vector3(bx, baseY + by, bz - 0.16) });
+  });
+  cols.push({ minX: cx - halfW - 0.25, maxX: cx + halfW + 0.25, minZ: 25.55, maxZ: 26.95 });
+  T.point(g, cx, 3.2, 24.6, 12, '#ffe2b8', 16);
+
+  const byId = new Map(boxes.map((b) => [b.game.id, b]));
+  return {
+    room: { floor: GAME_SHOP.floor, cx, cz: GAME_SHOP.cz },
+    games: SHOP_GAMES.map((gm) => ({ ...gm })),
+    getTargets(level) {
+      if (level !== GAME_SHOP.floor) return [];
+      return boxes.filter((b) => b.grp.visible).map((b) => ({ id: b.game.id, name: b.game.name, price: b.game.price, cover: b.game.art, point: b.point.clone() }));
+    },
+    take(id) {
+      const b = byId.get(id);
+      if (!b || !b.grp.visible) return null;
+      b.grp.visible = false;
+      b.taken.visible = true;
+      return { ...b.game };
+    },
+    putBack(id) {
+      const b = byId.get(id);
+      if (!b) return false;
+      b.grp.visible = true;
+      b.taken.visible = false;
+      return true;
+    },
+    reset() {
+      for (const b of boxes) { b.grp.visible = true; b.taken.visible = false; }
+    },
+    list() { return boxes.map((b) => ({ id: b.game.id, name: b.game.name, price: b.game.price, tagline: b.game.tagline, cover: b.game.art, taken: !b.grp.visible })); },
+    update() {}
+  };
+}
+
 // ===================== Public factory =====================
 export function createOfficeTower({ scene, sfx = null }) {
   const root = new THREE.Group();
@@ -1165,8 +1977,13 @@ export function createOfficeTower({ scene, sfx = null }) {
 
   const colliders = [[], [], []];
   buildOperationsExtra(floors[0], T, colliders[0]);
+  buildCorridorSigns(floors[0], T, colliders[0]);
+  const launcher = buildLauncher(floors[0], T, colliders[0], FLOOR_BASE[0]);
+  const shop = buildShop(floors[0], T, colliders[0], FLOOR_BASE[0]);
   buildLobby(floors[1], T, colliders[1]);
   buildBreakPrint(floors[2], T, colliders[2]);
+  const meeting = buildMeetingRoom(floors[MEETING_ROOM.floor], T, colliders[MEETING_ROOM.floor], FLOOR_BASE[MEETING_ROOM.floor]);
+  const armory = buildArmory(floors[ARMORY_ROOM.floor], T, colliders[ARMORY_ROOM.floor], FLOOR_BASE[ARMORY_ROOM.floor]);
 
   // Lift portal columns are solid on every floor, so the only way in is through the doors.
   const portalCols = [
@@ -1209,6 +2026,10 @@ export function createOfficeTower({ scene, sfx = null }) {
   function update(dt) {
     time += dt;
     lift.tick(dt, time);
+    meeting.update(dt);
+    armory.update(dt);
+    launcher.update(dt);
+    shop.update(dt);
   }
 
   /** Walk collision for floors 2 and 3 (local x/z, with the lift doorway handled by lift.blocksAt). */
@@ -1226,6 +2047,13 @@ export function createOfficeTower({ scene, sfx = null }) {
     return anchors[level] || null;
   }
 
+  // Add a walk collider to a floor (used for the live departments placed in the rooms).
+  function addCollider(level, rect) {
+    const l = clamp(Math.round(Number(level) || 0), 0, FLOOR_COUNT - 1);
+    if (!rect) return;
+    colliders[l].push(rect);
+  }
+
   function dispose() {
     scene.remove(root);
     scene.remove(liftCarRoot);
@@ -1241,6 +2069,12 @@ export function createOfficeTower({ scene, sfx = null }) {
     floors,
     lift,
     floor0Obstacles: colliders[0],
+    meeting,
+    armory,
+    launcher,
+    shop,
+    signs: CORRIDOR_SIGNS.map((s) => ({ ...s })),
+    addCollider,
     collidesAt,
     showFloor,
     update,

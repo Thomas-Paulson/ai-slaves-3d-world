@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { TICKERS } from './props.js';
+import { workerIdentity } from './reports.js';
 
 const SHIRTS = ['#ff7a59', '#23b5d3', '#ffc145', '#8c63ff', '#ff5d8f', '#3ecf8e', '#f26b4a', '#57a7ff'];
 const SKINS = ['#ffd7a8', '#f2b98b', '#c98f65', '#8f5b3d', '#ffe0bd'];
@@ -111,6 +112,9 @@ export class Worker {
     this.title = spot.chat.title;
     this.status = spot.chat.status;
     this.lastMessage = spot.chat.lastMessage || '';
+    const ident = workerIdentity(spot.chat, spot.project);
+    this.workerName = spot.workerName || ident.name;
+    this.job = spot.job || ident.job;
 
     this.state = 'desk';
     this.awake = false;
@@ -153,7 +157,8 @@ export class Worker {
 
     this.root = new THREE.Group();
     this.root.name = `worker-${index}`;
-    this.root.position.set(spot.seatX, 0, spot.seatZ);
+    this.baseY = Number(spot.baseY) || 0;
+    this.root.position.set(spot.seatX, this.baseY, spot.seatZ);
     scene.add(this.root);
 
     const makePart = (geo, material) => {
@@ -226,7 +231,10 @@ export class Worker {
 
   setData(chat) {
     const statusChanged = chat.status !== this.status;
-    this.title = chat.title;
+    if (chat.title !== this.title) {
+      this.title = chat.title;
+      this.job = workerIdentity(chat, this.spot.project).job;
+    }
     this.status = chat.status;
     this.lastMessage = chat.lastMessage || '';
     if (statusChanged) {
@@ -365,7 +373,7 @@ export class Worker {
     this.legL.rotation.set(swing * 0.8, 0, 0);
     this.legR.position.set(0.13, 0.7, 0);
     this.legR.rotation.set(-swing * 0.8, 0, 0);
-    this.root.position.y = hop;
+    this.root.position.y = this.baseY + hop;
   }
 
   // ---------- Ragdoll ----------
@@ -373,7 +381,7 @@ export class Worker {
     if (this.ragdoll) return;
     const yaw = this.state === 'returning' ? this.root.rotation.y : 0;
     const rootX = this.root.position.x;
-    const rootY = 0;
+    const rootY = this.baseY;
     const rootZ = this.root.position.z;
     const cy = Math.cos(yaw);
     const sy = Math.sin(yaw);
@@ -522,13 +530,13 @@ export class Worker {
     const torso = this.ragdoll.bodies.torso;
     let free;
     if (typeof this.findFreeSpot === 'function') {
-      free = this.findFreeSpot(torso.position.x, torso.position.z);
+      free = this.findFreeSpot(torso.position.x, torso.position.z, this.spot.floor || 0);
     } else {
       free = { x: clamp(torso.position.x, -26, 26), z: clamp(torso.position.z, -16, 25) };
     }
     this.removeRagdoll();
     this.root.visible = true;
-    this.root.position.set(free.x, 0, free.z);
+    this.root.position.set(free.x, this.baseY, free.z);
     const dx = this.spot.seatX - free.x;
     const dz = this.spot.seatZ - free.z;
     const dist = Math.hypot(dx, dz);
@@ -569,12 +577,12 @@ export class Worker {
       const x = this.returnFromX + (this.spot.seatX - this.returnFromX) * u;
       const z = this.returnFromZ + (this.spot.seatZ - this.returnFromZ) * u;
       const targetYaw = Math.abs(u - 1) < 0.02 ? 0 : this.returnYaw;
-      this.root.position.set(x, 0, z);
+      this.root.position.set(x, this.baseY, z);
       this.root.rotation.y += (targetYaw - this.root.rotation.y) * Math.min(1, dt * 10);
       const hop = Math.abs(Math.sin(u * Math.PI * 5)) * 0.1 * (1 - u * 0.35);
       this.applyReturnPose(time, hop);
       if (u >= 1) {
-        this.root.position.set(this.spot.seatX, 0, this.spot.seatZ);
+        this.root.position.set(this.spot.seatX, this.baseY, this.spot.seatZ);
         this.root.rotation.set(0, 0, 0);
         this.state = 'desk';
         this.root.visible = true;
@@ -588,7 +596,7 @@ export class Worker {
     // At the desk.
     this.root.position.x = this.spot.seatX;
     this.root.position.z = this.spot.seatZ;
-    this.root.position.y = 0;
+    this.root.position.y = this.baseY;
     this.root.rotation.set(0, 0, 0);
 
     if (this.awake) {

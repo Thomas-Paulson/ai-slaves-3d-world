@@ -80,7 +80,9 @@ function normalizeProjects(raw) {
           status: ['working', 'waiting', 'done', 'failed', 'idle'].includes(c.status) ? c.status : 'waiting',
           lastMessage: String(c.lastMessage || ''),
           url: String(c.url || ''),
-          active: Boolean(c.active)
+          active: Boolean(c.active),
+          updated: String(c.updated || c.updatedAt || ''),
+          reports: Array.isArray(c.reports) ? c.reports.filter((r) => r && typeof r === 'object') : []
         }))
     }))
     .filter((p) => p.chats.length > 0);

@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { FLOOR_BASE } from './tower.js';
+import { workerIdentity } from './reports.js';
 
 export const DESK_TOP = 1.02;
 // The worker sits beside the CRT (not hidden behind it), so faces and typing are easy to see.
@@ -11,7 +13,7 @@ export const SEAT_BACK = 0.92;
 export const MONITOR_DX = -0.08;
 export const HALL = { minX: -27.3, maxX: 27.3, minZ: -26.2, maxZ: 25.4, wallX: 28.8, backZ: -27.9, frontZ: 27.2, wallH: 5.6 };
 export const DAIS = { minX: -9, maxX: 9, minZ: -27.0, maxZ: -17.2, height: 0.38, rampHalfW: 2.5, rampEndZ: -15.85 };
-export const MAX_DEPTS = 12;
+export const MAX_DEPTS = 18;
 export const MAX_PER_DEPT = 15;
 export const MAX_WORKERS = 48;
 
@@ -41,33 +43,142 @@ export function floorHeightAt(x, z) {
   return 0;
 }
 
-/** Lay out departments (one per project) and one spot per chat. */
-export function computeLayout(projects) {
-  const departments = [];
-  const spots = [];
-  const list = (Array.isArray(projects) ? projects : []).slice(0, MAX_DEPTS);
-  // Up to 8 departments sit two per row. More than 8 use three narrower zones per row so desks stay roomy.
-  const perRow = list.length <= 8 ? 2 : 3;
-  const rowsCount = Math.max(1, Math.ceil(list.length / perRow));
-  const depth = (32.5 - (rowsCount - 1) * 1.1) / rowsCount;
-  const zoneHalfW = perRow === 3 ? 8.6 : 11.6;
-  const zoneW = zoneHalfW * 2;
-  const front0 = 17.5;
-  let overflowTotal = 0;
-  let hiddenDepts = 0;
+// Rooms that already exist in the building. Floor 0 is the Operations hall, floor 1 is
+// Lobby & Reception, floor 2 is Break Room & Print. Each room takes one department, and
+// two when the feed brings more projects than the building has rooms.
+export const ROOM_DEFS = [
+  { floor: 0, name: 'Operations West', cx: -16.6, cz: 4.0, halfW: 8.0, halfD: 9.0 },
+  { floor: 0, name: 'Operations East', cx: 16.6, cz: 1.0, halfW: 8.0, halfD: 10.0 },
+  { floor: 0, name: 'Entrance Wing', cx: -16.6, cz: 20.2, halfW: 8.0, halfD: 3.9 },
+  { floor: 1, name: 'Lobby West', cx: -14.75, cz: -14.6, halfW: 8.8, halfD: 6.6 },
+  { floor: 1, name: 'Mezzanine', cx: 17.2, cz: -6.5, halfW: 7.2, halfD: 8.0 },
+  { floor: 1, name: 'Lobby East', cx: 17.2, cz: 9.5, halfW: 7.2, halfD: 5.0 },
+  { floor: 2, name: 'Break Room Wing', cx: -16.4, cz: 15.0, halfW: 7.6, halfD: 7.6 },
+  { floor: 2, name: 'Front Hall', cx: 0.6, cz: 18.6, halfW: 5.2, halfD: 5.2 },
+  { floor: 2, name: 'Print Room', cx: 16.5, cz: -22.0, halfW: 8.0, halfD: 2.1 }
+];
+const ROOM_GAP = 1.8;
+const COL_MIN = 2.45;
+const ROW_MIN = 2.45;
 
-  if ((projects?.length || 0) > MAX_DEPTS) {
-    hiddenDepts = projects.length - MAX_DEPTS;
+function zoneCapacity(halfW, halfD) {
+  if (halfW * 2 < 4.4 || halfD * 2 < 3.0) return 0;
+  const usableW = halfW * 2 - 2.3;
+  const usableD = halfD * 2 - 2.4;
+  let cap = 0;
+  for (let cols = 1; cols <= 6; cols++) {
+    if (usableW / cols < COL_MIN) break;
+    for (let rows = 1; rows <= 4; rows++) {
+      if (rows > 1 && usableD / rows < ROW_MIN) break;
+      cap = Math.max(cap, cols * rows);
+    }
+  }
+  return Math.min(cap, MAX_PER_DEPT);
+}
+
+// Cut a room in two, along the axis that keeps the most desks.
+function splitSlots(room) {
+  const zHalfD = (room.halfD * 2 - ROOM_GAP) / 4;
+  const zCap = zoneCapacity(room.halfW, zHalfD);
+  const xHalfW = (room.halfW * 2 - ROOM_GAP) / 4;
+  const xCap = zoneCapacity(xHalfW, room.halfD);
+  if (xCap >= zCap && xCap > 0) {
+    return [
+      { floor: room.floor, room: room.name, cx: room.cx - room.halfW + xHalfW, cz: room.cz, halfW: xHalfW, halfD: room.halfD, capacity: xCap },
+      { floor: room.floor, room: room.name, cx: room.cx + room.halfW - xHalfW, cz: room.cz, halfW: xHalfW, halfD: room.halfD, capacity: xCap }
+    ];
+  }
+  return [
+    { floor: room.floor, room: room.name, cx: room.cx, cz: room.cz - room.halfD + zHalfD, halfW: room.halfW, halfD: zHalfD, capacity: zCap },
+    { floor: room.floor, room: room.name, cx: room.cx, cz: room.cz + room.halfD - zHalfD, halfW: room.halfW, halfD: zHalfD, capacity: zCap }
+  ];
+}
+
+function packDesks(zone, k) {
+  const { cx, cz, halfW, halfD } = zone;
+  const usableW = halfW * 2 - 2.3;
+  const usableD = halfD * 2 - 2.4;
+  let best = null;
+  for (let cols = 1; cols <= 6; cols++) {
+    const sx = usableW / cols;
+    if (sx < COL_MIN) break;
+    const rows = Math.ceil(k / cols);
+    if (rows > 4) continue;
+    const sz = usableD / rows;
+    if (rows > 1 && sz < ROW_MIN) continue;
+    const spacingX = Math.min(3.15, sx);
+    const spacingZ = rows > 1 ? Math.min(3.35, sz) : 0;
+    const cells = cols * rows;
+    const quality = Math.min(sx, 3.15) + Math.min(rows > 1 ? sz : 3.35, 3.35);
+    const better = !best
+      || cells < best.cells
+      || (cells === best.cells && (quality > best.quality + 0.02 || (Math.abs(quality - best.quality) <= 0.02 && cols > best.cols)));
+    if (better) best = { cols, rows, spacingX, spacingZ, cells, quality };
+  }
+  if (!best) return null;
+  const { cols, rows, spacingX, spacingZ } = best;
+  const frontDeskZ = cz + ((rows - 1) * spacingZ) / 2;
+  const out = [];
+  for (let ci = 0; ci < k; ci++) {
+    const r = Math.floor(ci / cols);
+    const c = ci % cols;
+    const countInRow = Math.min(cols, k - r * cols);
+    const rowStartX = cx - ((countInRow - 1) * spacingX) / 2;
+    out.push({ x: rowStartX + c * spacingX, deskZ: frontDeskZ - r * spacingZ });
+  }
+  return out;
+}
+
+/** Lay out departments (one per project) in the rooms of the three floors, and one spot per chat. */
+export function computeLayout(projects) {
+  const list = (Array.isArray(projects) ? projects : []).slice(0, MAX_DEPTS);
+  const hiddenDepts = Math.max(0, (projects?.length || 0) - list.length);
+  const counts = list.map((p) => (Array.isArray(p?.chats) ? p.chats.length : 0));
+
+  // Build room slots: every room once, plus a second slot in the rooms that split best
+  // when there are more projects than rooms.
+  const slots = [];
+  const splitCount = Math.max(0, list.length - ROOM_DEFS.length);
+  const splitGain = (room) => splitSlots(room).reduce((sum, x) => sum + x.capacity, 0) - zoneCapacity(room.halfW, room.halfD);
+  const toSplit = new Set([...ROOM_DEFS].sort((a, b) => splitGain(b) - splitGain(a)).slice(0, splitCount));
+  for (const room of ROOM_DEFS) {
+    if (toSplit.has(room)) slots.push(...splitSlots(room));
+    else slots.push({ floor: room.floor, room: room.name, cx: room.cx, cz: room.cz, halfW: room.halfW, halfD: room.halfD, capacity: zoneCapacity(room.halfW, room.halfD) });
   }
 
+  // Biggest projects get the roomiest slots, starting on the ground floor and going up.
+  const slotList = slots.map((slot, i) => ({ ...slot, order: i })).sort((a, b) => a.floor - b.floor || b.capacity - a.capacity || a.order - b.order);
+  const deptOrder = list.map((_, i) => i).sort((a, b) => counts[b] - counts[a] || a - b);
+  const assigned = new Array(list.length);
+  deptOrder.forEach((di, k) => { if (slotList[k]) assigned[di] = slotList[k]; });
+
+  // The test project must sit on the ground floor, where the test player stands.
+  const testIdx = list.findIndex((p) => p && (p.id === 'test-lab' || p.name === 'Test Lab'));
+  if (testIdx >= 0 && assigned[testIdx] && assigned[testIdx].floor !== 0) {
+    let pick = -1;
+    for (let i = 0; i < list.length; i++) {
+      const sl = assigned[i];
+      if (!sl || sl.floor !== 0 || i === testIdx) continue;
+      if (counts[i] > assigned[testIdx].capacity || counts[testIdx] > sl.capacity) continue;
+      if (pick < 0 || sl.capacity < assigned[pick].capacity) pick = i;
+    }
+    if (pick >= 0) {
+      const tmp = assigned[pick];
+      assigned[pick] = assigned[testIdx];
+      assigned[testIdx] = tmp;
+    }
+  }
+
+  const departments = [];
+  const spots = [];
+  let overflowTotal = 0;
   list.forEach((project, di) => {
-    const row = Math.floor(di / perRow);
-    const col = di % perRow;
-    const centerX = list.length === 1 ? 0 : (col - (perRow - 1) / 2) * (perRow === 3 ? 17.5 : 31);
-    const frontZ = front0 - row * (depth + 1.1);
-    const backZ = frontZ - depth;
-    const centerZ = (frontZ + backZ) / 2;
+    const room = assigned[di] || slotList[slotList.length - 1];
     const style = DEPT_STYLES[di % DEPT_STYLES.length];
+    const halfW = room.halfW;
+    const halfD = room.halfD;
+    const floor = room.floor;
+    const baseY = FLOOR_BASE[floor];
     const dept = {
       index: di,
       id: project.id,
@@ -75,63 +186,56 @@ export function computeLayout(projects) {
       site: project.site,
       siteLabel: project.siteLabel || project.site || '',
       style,
-      centerX,
-      centerZ,
-      frontZ,
-      backZ,
-      halfW: zoneHalfW,
-      width: zoneW,
-      depth,
+      floor,
+      baseY,
+      room: room.room,
+      centerX: room.cx,
+      centerZ: room.cz,
+      frontZ: room.cz + halfD,
+      backZ: room.cz - halfD,
+      halfW,
+      width: halfW * 2,
+      depth: halfD * 2,
+      capacity: room.capacity,
       spotIds: [],
       overflow: 0
     };
     const allChats = Array.isArray(project.chats) ? project.chats : [];
     const roomLeft = Math.max(0, MAX_WORKERS - spots.length);
-    const take = Math.min(allChats.length, MAX_PER_DEPT, roomLeft);
+    const take = Math.min(allChats.length, MAX_PER_DEPT, room.capacity, roomLeft);
     const chats = allChats.slice(0, take);
-    dept.overflow = allChats.length - chats.length + (take < Math.min(allChats.length, MAX_PER_DEPT) ? 0 : 0);
-    if (allChats.length > take) dept.overflow = allChats.length - take;
+    const placed = packDesks(room, chats.length) || [];
+    chats.forEach((chat, ci) => {
+      const pos = placed[ci];
+      if (!pos) return;
+      const ident = workerIdentity(chat, project);
+      const spot = {
+        key: `${project.id}::${chat.id}`,
+        id: `${project.id}::${chat.id}`,
+        chat,
+        project: { id: project.id, name: project.name, site: project.site, siteLabel: project.siteLabel },
+        workerName: ident.name,
+        job: ident.job,
+        dept,
+        floor,
+        baseY,
+        indexInDept: ci,
+        index: spots.length,
+        x: pos.x,
+        deskZ: pos.deskZ,
+        seatX: pos.x + SEAT_DX,
+        seatZ: pos.deskZ - SEAT_BACK,
+        chairZ: pos.deskZ - SEAT_BACK,
+        style,
+        paperActive: false,
+        screen: null,
+        plate: null
+      };
+      spots.push(spot);
+      dept.spotIds.push(spot.key);
+    });
+    dept.overflow = allChats.length - dept.spotIds.length;
     overflowTotal += dept.overflow;
-
-    const k = chats.length;
-    if (k > 0) {
-      const cols = Math.min(5, Math.ceil(Math.sqrt(k)));
-      const deskRows = Math.ceil(k / cols);
-      const usableW = zoneW - 2.8;
-      const usableD = depth - 2.0;
-      const spacingX = Math.min(3.15, usableW / cols);
-      const spacingZ = Math.min(3.35, usableD / deskRows);
-      const gridDepth = (deskRows - 1) * spacingZ;
-      const frontDeskZ = (backZ + 1.0 + (frontZ - 1.0)) / 2 + gridDepth / 2;
-      chats.forEach((chat, ci) => {
-        const r = Math.floor(ci / cols);
-        const c = ci % cols;
-        const countInRow = Math.min(cols, k - r * cols);
-        const rowStartX = centerX - ((countInRow - 1) * spacingX) / 2;
-        const x = rowStartX + c * spacingX;
-        const deskZ = frontDeskZ - r * spacingZ;
-        const spot = {
-          key: `${project.id}::${chat.id}`,
-          id: `${project.id}::${chat.id}`,
-          chat,
-          project: { id: project.id, name: project.name, site: project.site, siteLabel: project.siteLabel },
-          dept,
-          indexInDept: ci,
-          index: spots.length,
-          x,
-          deskZ,
-          seatX: x + SEAT_DX,
-          seatZ: deskZ - SEAT_BACK,
-          chairZ: deskZ - SEAT_BACK,
-          style,
-          paperActive: false,
-          screen: null,
-          plate: null
-        };
-        spots.push(spot);
-        dept.spotIds.push(spot.key);
-      });
-    }
     departments.push(dept);
   });
 
@@ -386,6 +490,145 @@ function drawBuffyFace(ctx, w, h) {
   ctx.fill();
 }
 
+// The big wall screen in each project room: that project's "game" art, its name, its site and
+// the live count of what its workers are doing.
+function drawRoomScreenInto(ctx, w, h, dept, chats) {
+  const s = dept.style;
+  const list = Array.isArray(chats) ? chats : [];
+  // Dark back wall with a colour haze.
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#141428');
+  g.addColorStop(0.55, s.dark);
+  g.addColorStop(1, '#0d0d1c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  // Speed stripes on the right.
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  for (let i = 0; i < 9; i++) {
+    ctx.fillStyle = i % 2 ? s.main : '#ffffff';
+    const x = w - 150 - i * 46;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 22, 0);
+    ctx.lineTo(x - 74, h);
+    ctx.lineTo(x - 96, h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  // "Game" art: jump blocks and a hero, seeded by the project name so each room is its own game.
+  let seed = 2166136261;
+  for (let i = 0; i < dept.name.length; i++) { seed ^= dept.name.charCodeAt(i); seed = Math.imul(seed, 16777619); }
+  let a = seed >>> 0;
+  const rnd = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const cols = [s.main, '#ffd447', '#ff5d8f', '#4b8dff', '#45c96b', s.light];
+  for (let i = 0; i < 14; i++) {
+    const size = 26 + Math.floor(rnd() * 34);
+    const bx = w * 0.44 + rnd() * (w * 0.34);
+    const by = 26 + rnd() * (h * 0.44);
+    ctx.fillStyle = 'rgba(12, 12, 28, 0.55)';
+    ctx.beginPath();
+    ctx.roundRect(bx - 4, by - 4, size + 8, size + 8, 9);
+    ctx.fill();
+    ctx.fillStyle = cols[Math.floor(rnd() * cols.length)];
+    ctx.beginPath();
+    ctx.roundRect(bx, by, size, size, 7);
+    ctx.fill();
+  }
+  const hx = w * 0.855;
+  const hy = h * 0.63;
+  ctx.fillStyle = '#1f2340';
+  ctx.beginPath();
+  ctx.roundRect(hx - 42, hy - 18, 84, 108, 22);
+  ctx.fill();
+  ctx.fillStyle = s.main;
+  ctx.beginPath();
+  ctx.roundRect(hx - 32, hy - 8, 64, 88, 18);
+  ctx.fill();
+  ctx.fillStyle = '#ffd447';
+  ctx.beginPath();
+  ctx.arc(hx + 18, hy + 30, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffd1a3';
+  ctx.beginPath();
+  ctx.arc(hx, hy - 62, 46, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1f2340';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  ctx.fillStyle = ['#3a2a24', '#6b3e26', '#f2c14e', '#22223b'][dept.index % 4];
+  ctx.beginPath();
+  ctx.arc(hx, hy - 78, 46, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#1f2340';
+  ctx.beginPath();
+  ctx.arc(hx - 15, hy - 64, 7, 0, Math.PI * 2);
+  ctx.arc(hx + 15, hy - 64, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#6f2d3f';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(hx, hy - 52, 18, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+
+  // Site pill and project name on the left.
+  const textMax = w * 0.5;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const site = String(dept.siteLabel || dept.site || 'OFFICE').toUpperCase();
+  ctx.font = '900 24px "Trebuchet MS", Verdana, sans-serif';
+  const siteW = ctx.measureText(site).width;
+  ctx.fillStyle = s.main;
+  ctx.beginPath();
+  ctx.roundRect(44, 34, siteW + 30, 38, 19);
+  ctx.fill();
+  ctx.fillStyle = '#17172e';
+  ctx.fillText(site, 59, 54);
+  let name = String(dept.name || 'Department');
+  let size = fitText(ctx, name, textMax, 92);
+  if (ctx.measureText(name).width > textMax) {
+    while (name.length > 4 && ctx.measureText(`${name}…`).width > textMax) name = name.slice(0, -1);
+    name = `${name}…`;
+  }
+  ctx.font = `900 ${size}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.strokeText(name, 46, h * 0.56);
+  ctx.fillStyle = '#fff9e8';
+  ctx.fillText(name, 46, h * 0.56);
+
+  // Live status row: one chip per status that has workers in this room.
+  const counts = { working: 0, waiting: 0, done: 0, failed: 0, idle: 0 };
+  for (const c of list) {
+    const st = ['working', 'waiting', 'done', 'failed', 'idle'].includes(c?.status) ? c.status : 'waiting';
+    counts[st]++;
+  }
+  const chipCols = { working: '#8dff8d', waiting: '#ffe066', done: '#7fd8ff', failed: '#ff7b7b', idle: '#ffb86b' };
+  ctx.font = '900 24px "Trebuchet MS", Verdana, sans-serif';
+  let cx0 = 46;
+  const rowY = h - 34;
+  for (const key of ['working', 'waiting', 'done', 'failed', 'idle']) {
+    if (!counts[key]) continue;
+    const label = `${counts[key]} ${key.toUpperCase()}`;
+    const tw = ctx.measureText(label).width;
+    const chipW = tw + 54;
+    if (cx0 + chipW > w - 30) break;
+    ctx.fillStyle = 'rgba(12, 12, 28, 0.68)';
+    ctx.beginPath();
+    ctx.roundRect(cx0, rowY - 20, chipW, 40, 20);
+    ctx.fill();
+    ctx.fillStyle = chipCols[key];
+    ctx.beginPath();
+    ctx.arc(cx0 + 20, rowY, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff9e8';
+    ctx.fillText(label, cx0 + 36, rowY + 1);
+    cx0 += chipW + 12;
+  }
+}
+
 function drawGoldPlaque(ctx, w, h, text, sub) {
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, '#fff2a8');
@@ -409,7 +652,7 @@ function drawGoldPlaque(ctx, w, h, text, sub) {
 }
 
 /** Build the static office. Returns player obstacles, Buffy and a dispose function. */
-export function createOffice(scene, physicsWorld, layout) {
+export function createOffice(scene, physicsWorld, layout, tower = null) {
   const root = new THREE.Group();
   root.name = 'office';
   scene.add(root);
@@ -418,14 +661,23 @@ export function createOffice(scene, physicsWorld, layout) {
   const matCache = new Map();
 
   const mat = (color, opts = {}) => {
-    const key = `${color}|${opts.basic ? 'b' : 'l'}|${opts.side || 'f'}`;
+    const key = `${color}|${opts.basic ? 'b' : 'l'}|${opts.side || 'f'}|${opts.opacity ?? 1}|${opts.transparent ? 1 : 0}|${opts.depthWrite === false ? 0 : 1}`;
     if (matCache.has(key)) return matCache.get(key);
+    const common = {
+      transparent: Boolean(opts.transparent),
+      opacity: opts.opacity ?? 1,
+      side: opts.side || THREE.FrontSide,
+      depthWrite: opts.depthWrite !== false
+    };
     const material = opts.basic
-      ? new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: Boolean(opts.transparent), opacity: opts.opacity ?? 1, side: opts.side || THREE.FrontSide })
-      : new THREE.MeshLambertMaterial({ color, transparent: Boolean(opts.transparent), opacity: opts.opacity ?? 1, side: opts.side || THREE.FrontSide });
+      ? new THREE.MeshBasicMaterial({ color, toneMapped: false, ...common })
+      : new THREE.MeshLambertMaterial({ color, ...common });
     matCache.set(key, material);
     return material;
   };
+  // Clear glass for the project room walls. Shared by every room.
+  const glassMat = mat('#c8f1ff', { transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+  let glassWallCount = 0;
 
   const rounded = (w, h, d, radius = 0.06, seg = 2) => {
     const r = Math.min(radius, Math.min(w, h, d) * 0.45);
@@ -566,74 +818,141 @@ export function createOffice(scene, physicsWorld, layout) {
     addMesh(rounded(0.18, 0.1, 0.18, 0.04), mat('#ef4455'), 0.14, 0.88, 0.43, { parent: g });
   }
 
-  // ---------- Departments ----------
+  // ---------- Departments: one room per project, spread over the three floors ----------
+  const floorGroups = [root, new THREE.Group(), new THREE.Group()];
+  for (let f = 1; f < 3; f++) {
+    floorGroups[f].name = `dept-floor-${f}`;
+    floorGroups[f].position.y = FLOOR_BASE[f];
+    scene.add(floorGroups[f]);
+    // Ragdolls and loose props on the upper floors need a solid floor too.
+    addStaticBox(30, 0.5, 28, 0, FLOOR_BASE[f] - 0.5, 0);
+  }
+  const floorObstacles = [[], [], []];
+  const spotByKey = new Map(layout.spots.map((sp) => [sp.key, sp]));
+  const roomScreens = [];
+
   for (const dept of layout.departments) {
     const s = dept.style;
     const { centerX: cx, centerZ: cz, frontZ, backZ, halfW, width, depth } = dept;
+    const floor = dept.floor || 0;
+    const g = floorGroups[floor];
+    const by = dept.baseY || 0;
+    const matY = floor === 0 ? 0 : 0.08;
     const zoneW = width;
+    const obs = floorObstacles[floor];
+    const pushObs = (r) => {
+      obs.push(r);
+      if (floor > 0 && tower) tower.addCollider(floor, r);
+    };
 
     // Floor mat with border.
-    addMesh(new THREE.PlaneGeometry(zoneW - 0.42, depth - 0.28), mat(s.main), cx, 0.006, cz, { rx: -Math.PI / 2, receive: true });
-    addMesh(new THREE.PlaneGeometry(zoneW - 1.15, depth - 0.95), mat(s.light), cx, 0.012, cz, { rx: -Math.PI / 2, receive: true });
+    addMesh(new THREE.PlaneGeometry(zoneW - 0.42, depth - 0.28), mat(s.main), cx, 0.006 + matY, cz, { rx: -Math.PI / 2, receive: true, parent: g });
+    addMesh(new THREE.PlaneGeometry(zoneW - 1.15, depth - 0.95), mat(s.light), cx, 0.012 + matY, cz, { rx: -Math.PI / 2, receive: true, parent: g });
     // Dot pattern on the mat.
     const dotMat = mat(s.main, { basic: true });
     for (let i = 0; i < 5; i++) {
       for (let j = 0; j < Math.max(2, Math.round(depth / 3.2)); j++) {
-        addMesh(new THREE.CircleGeometry(0.09, 10), dotMat, cx - 8 + i * 4, 0.016, backZ + 1.6 + j * 2.9, { rx: -Math.PI / 2 });
+        const dx = cx + (i - 2) * Math.min(3.2, (zoneW - 3.2) / 4);
+        const dz = backZ + 1.4 + j * Math.min(2.9, (depth - 2.8) / Math.max(1, Math.max(2, Math.round(depth / 3.2)) - 1));
+        if (Math.abs(dx - cx) > zoneW / 2 - 0.7) continue;
+        if (dz > frontZ - 0.6) continue;
+        addMesh(new THREE.CircleGeometry(0.09, 10), dotMat, dx, 0.016 + matY, dz, { rx: -Math.PI / 2, parent: g });
       }
     }
 
-    // Partitions: back and two sides (front stays open under the sign).
+    // Glass walls: a coloured kick panel, clear glass above it and a coloured frame on top.
     const partMat = mat(s.main);
     const partH = 1.16;
+    const wallH = 3.0;
+    const glassH = wallH - partH;
     const backW = zoneW - 0.12;
-    addBox(backW, partH, 0.16, cx, partH / 2, backZ - 0.08, partMat, { cast: true, receive: true });
-    addBox(0.16, partH, depth - 0.14, cx - halfW + 0.08, partH / 2, cz, partMat, { cast: true, receive: true });
-    addBox(0.16, partH, depth - 0.14, cx + halfW - 0.08, partH / 2, cz, partMat, { cast: true, receive: true });
-    // Light cap strip on partitions.
-    addBox(backW + 0.04, 0.1, 0.23, cx, partH + 0.03, backZ - 0.08, mat(s.dark), { radius: 0.04 });
-    addBox(0.23, 0.1, depth - 0.1, cx - halfW + 0.08, partH + 0.03, cz, mat(s.dark), { radius: 0.04 });
-    addBox(0.23, 0.1, depth - 0.1, cx + halfW - 0.08, partH + 0.03, cz, mat(s.dark), { radius: 0.04 });
+    addBox(backW, partH, 0.16, cx, partH / 2, backZ - 0.08, partMat, { cast: true, receive: true, parent: g });
+    addBox(0.16, partH, depth - 0.14, cx - halfW + 0.08, partH / 2, cz, partMat, { cast: true, receive: true, parent: g });
+    addBox(0.16, partH, depth - 0.14, cx + halfW - 0.08, partH / 2, cz, partMat, { cast: true, receive: true, parent: g });
+    // Light cap strip on the kick panels.
+    addBox(backW + 0.04, 0.1, 0.23, cx, partH + 0.03, backZ - 0.08, mat(s.dark), { radius: 0.04, parent: g });
+    addBox(0.23, 0.1, depth - 0.1, cx - halfW + 0.08, partH + 0.03, cz, mat(s.dark), { radius: 0.04, parent: g });
+    addBox(0.23, 0.1, depth - 0.1, cx + halfW - 0.08, partH + 0.03, cz, mat(s.dark), { radius: 0.04, parent: g });
+    // Glass sheets from the kick panel up to the frame.
+    const glassY = partH + 0.08 + glassH / 2;
+    for (const [gw, gh, gd, gx, gy, gz] of [
+      [backW - 0.14, glassH, 0.05, cx, glassY, backZ - 0.08],
+      [0.05, glassH, depth - 0.3, cx - halfW + 0.08, glassY, cz],
+      [0.05, glassH, depth - 0.3, cx + halfW - 0.08, glassY, cz]
+    ]) {
+      const pane = addBox(gw, gh, gd, gx, gy, gz, glassMat, { radius: 0.02, parent: g });
+      pane.name = 'glass-wall';
+      pane.renderOrder = 2;
+      glassWallCount++;
+    }
+    // Frame rails along the top of the glass.
+    addBox(backW + 0.04, 0.12, 0.22, cx, wallH + 0.06, backZ - 0.08, mat(s.dark), { radius: 0.04, parent: g });
+    addBox(0.22, 0.12, depth + 0.02, cx - halfW + 0.08, wallH + 0.06, cz, mat(s.dark), { radius: 0.04, parent: g });
+    addBox(0.22, 0.12, depth + 0.02, cx + halfW - 0.08, wallH + 0.06, cz, mat(s.dark), { radius: 0.04, parent: g });
+    // Vertical mullions so the walls read as glass panes, not one clear sheet.
+    const frameMat = mat(s.dark);
+    for (const fx of (zoneW > 9 ? [-1 / 3, 1 / 3] : [0])) {
+      addBox(0.1, glassH, 0.14, cx + fx * (backW - 0.3), glassY, backZ - 0.08, frameMat, { radius: 0.03, parent: g });
+    }
+    for (const fz of (depth > 9 ? [-1 / 3, 1 / 3] : [0])) {
+      for (const sx of [-1, 1]) {
+        addBox(0.14, glassH, 0.1, cx + sx * (halfW - 0.08), glassY, cz + fz * (depth - 0.4), frameMat, { radius: 0.03, parent: g });
+      }
+    }
 
-    addStaticBox(backW / 2, partH / 2, 0.09, cx, partH / 2, backZ - 0.08);
-    addStaticBox(0.09, partH / 2, (depth - 0.14) / 2, cx - halfW + 0.08, partH / 2, cz);
-    addStaticBox(0.09, partH / 2, (depth - 0.14) / 2, cx + halfW - 0.08, partH / 2, cz);
-    obstacles.push({ minX: cx - backW / 2, maxX: cx + backW / 2, minZ: backZ - 0.17, maxZ: backZ + 0.01 });
-    obstacles.push({ minX: cx - halfW, maxX: cx - halfW + 0.17, minZ: backZ, maxZ: frontZ });
-    obstacles.push({ minX: cx + halfW - 0.17, maxX: cx + halfW, minZ: backZ, maxZ: frontZ });
+    addStaticBox(backW / 2, wallH / 2, 0.09, cx, by + wallH / 2, backZ - 0.08);
+    addStaticBox(0.09, wallH / 2, (depth - 0.14) / 2, cx - halfW + 0.08, by + wallH / 2, cz);
+    addStaticBox(0.09, wallH / 2, (depth - 0.14) / 2, cx + halfW - 0.08, by + wallH / 2, cz);
+    pushObs({ minX: cx - backW / 2, maxX: cx + backW / 2, minZ: backZ - 0.17, maxZ: backZ + 0.01 });
+    pushObs({ minX: cx - halfW, maxX: cx - halfW + 0.17, minZ: backZ, maxZ: frontZ });
+    pushObs({ minX: cx + halfW - 0.17, maxX: cx + halfW, minZ: backZ, maxZ: frontZ });
 
     // Player cannot walk through desks.
     for (const key of dept.spotIds) {
-      const spot = layout.spots.find((sp) => sp.key === key);
+      const spot = spotByKey.get(key);
       if (!spot) continue;
-      obstacles.push({ minX: spot.x - 0.88, maxX: spot.x + 0.88, minZ: spot.deskZ - 0.46, maxZ: spot.deskZ + 0.46 });
+      pushObs({ minX: spot.x - 0.88, maxX: spot.x + 0.88, minZ: spot.deskZ - 0.46, maxZ: spot.deskZ + 0.46 });
     }
 
     // Corner posts with round finials.
     for (const sx of [-1, 1]) {
       for (const z of [frontZ, backZ]) {
         const px = cx + sx * (halfW - 0.1);
-        addMesh(new THREE.CylinderGeometry(0.15, 0.17, 1.62, 10), mat(s.dark), px, 0.81, z, { cast: true });
-        addMesh(new THREE.SphereGeometry(0.23, 12, 10), mat('#ffd447'), px, 1.72, z, { cast: true });
+        addMesh(new THREE.CylinderGeometry(0.15, 0.17, wallH + 0.34, 10), mat(s.dark), px, (wallH + 0.34) / 2, z, { cast: true, parent: g });
+        addMesh(new THREE.SphereGeometry(0.23, 12, 10), mat('#ffd447'), px, wallH + 0.5, z, { cast: true, parent: g });
       }
     }
 
-    // Overhead sign over the "door".
-    const signW = clamp(3.4 + String(dept.name).length * 0.42, 6.5, Math.min(14.2, zoneW - 1.6));
-    const postX = cx + signW / 2 + 0.12;
+    // Big wall screen on the back wall of the room, showing this project's game.
+    {
+      const screenW = clamp(zoneW - 2.2, 3.0, 7.4);
+      const screenH = clamp(screenW * 0.34, 1.3, 2.2);
+      const screenY = partH + 0.3 + screenH / 2;
+      addBox(screenW + 0.26, screenH + 0.22, 0.12, cx, screenY, backZ - 0.02, mat('#17172e'), { radius: 0.08, parent: g });
+      const deptChats = dept.spotIds.map((key) => spotByKey.get(key)?.chat).filter(Boolean);
+      const screenTex = makeTexture(1024, 360, (sctx, sw, sh) => drawRoomScreenInto(sctx, sw, sh, dept, deptChats));
+      const screenMesh = addMesh(new THREE.PlaneGeometry(screenW, screenH), new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }), cx, screenY, backZ + 0.046, { parent: g });
+      screenMesh.name = `room-screen-${dept.index}`;
+      roomScreens.push({ dept, texture: screenTex, ctx: screenTex.image.getContext('2d'), width: 1024, height: 360, sig: deptChats.map((c) => c.status).join(',') });
+    }
+
+    // Overhead sign over the "door". It never grows wider than the room it stands in.
+    const maxSignW = Math.max(4.0, Math.min(14.2, zoneW - 0.8));
+    const signW = clamp(3.4 + String(dept.name).length * 0.42, Math.min(5.6, maxSignW), maxSignW);
+    const postX = Math.min(signW / 2 + 0.12, halfW - 0.2);
     for (const dir of [-1, 1]) {
-      addMesh(new THREE.CylinderGeometry(0.13, 0.15, 4.1, 10), mat(s.dark), cx + dir * postX, 2.05, frontZ, { cast: true });
-      addMesh(new THREE.CylinderGeometry(0.27, 0.3, 0.16, 12), mat(s.dark), cx + dir * postX, 0.08, frontZ, { cast: true });
-      addMesh(new THREE.SphereGeometry(0.25, 12, 10), mat('#ffd447'), cx + dir * postX, 4.22, frontZ, { cast: true });
+      addMesh(new THREE.CylinderGeometry(0.13, 0.15, 4.1, 10), mat(s.dark), cx + dir * postX, 2.05, frontZ, { cast: true, parent: g });
+      addMesh(new THREE.CylinderGeometry(0.27, 0.3, 0.16, 12), mat(s.dark), cx + dir * postX, 0.08, frontZ, { cast: true, parent: g });
+      addMesh(new THREE.SphereGeometry(0.25, 12, 10), mat('#ffd447'), cx + dir * postX, 4.22, frontZ, { cast: true, parent: g });
     }
     // The sign board hangs between the posts.
-    addBox(signW + 0.1, 1.14, 0.16, cx, 3.5, frontZ, mat(s.dark), { cast: true, radius: 0.1 });
+    addBox(signW + 0.1, 1.14, 0.16, cx, 3.5, frontZ, mat(s.dark), { cast: true, radius: 0.1, parent: g });
     const signTex = drawSignTexture(dept, signW);
     const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
-    addMesh(new THREE.PlaneGeometry(signW - 0.18, 0.98), signMat, cx, 3.5, frontZ + 0.086);
+    addMesh(new THREE.PlaneGeometry(signW - 0.18, 0.98), signMat, cx, 3.5, frontZ + 0.086, { parent: g });
     // Little hanging lights under the sign.
     for (const lx of [-signW * 0.28, signW * 0.28]) {
-      addMesh(new THREE.SphereGeometry(0.1, 10, 8), mat('#fff3a6', { basic: true }), cx + lx, 2.86, frontZ + 0.15);
+      addMesh(new THREE.SphereGeometry(0.1, 10, 8), mat('#fff3a6', { basic: true }), cx + lx, 2.86, frontZ + 0.15, { parent: g });
     }
   }
 
@@ -676,27 +995,65 @@ export function createOffice(scene, physicsWorld, layout) {
 
   // ---------- Helpers for other systems ----------
   const OCC_MARGIN = 0.55;
-  const isFree = (x, z, margin = OCC_MARGIN) => {
-    if (x < HALL.minX + 0.7 || x > HALL.maxX - 0.7 || z < -16.6 || z > HALL.maxZ - 0.7) return false;
-    for (const o of obstacles) {
+  const isFreeOn = (floor, x, z, margin = OCC_MARGIN) => {
+    if (floor === 0) {
+      if (x < HALL.minX + 0.7 || x > HALL.maxX - 0.7 || z < -16.6 || z > HALL.maxZ - 0.7) return false;
+      for (const o of obstacles) {
+        if (x > o.minX - margin && x < o.maxX + margin && z > o.minZ - margin && z < o.maxZ + margin) return false;
+      }
+      return true;
+    }
+    if (x < -26.1 || x > 26.1 || z < -24.2 || z > 25.6) return false;
+    if (tower && tower.collidesAt(floor, x, z, margin + 0.1)) return false;
+    for (const o of floorObstacles[floor] || []) {
       if (x > o.minX - margin && x < o.maxX + margin && z > o.minZ - margin && z < o.maxZ + margin) return false;
     }
     return true;
   };
 
-  const findFreeSpot = (x, z) => {
-    const cx = clamp(x, HALL.minX + 0.8, HALL.maxX - 0.8);
-    const cz = clamp(z, -16.4, HALL.maxZ - 0.8);
-    if (isFree(cx, cz)) return { x: cx, z: cz };
+  const isFree = (x, z, margin) => isFreeOn(0, x, z, margin);
+
+  const findFreeSpot = (x, z, floor = 0) => {
+    const f = clamp(Math.round(Number(floor) || 0), 0, 2);
+    const margin = f === 0 ? OCC_MARGIN : 0.5;
+    const bounds = f === 0 ? { minX: HALL.minX + 0.8, maxX: HALL.maxX - 0.8, minZ: -16.4, maxZ: HALL.maxZ - 0.8 } : { minX: -25.8, maxX: 25.8, minZ: -23.8, maxZ: 25.2 };
+    const cx = clamp(x, bounds.minX, bounds.maxX);
+    const cz = clamp(z, bounds.minZ, bounds.maxZ);
+    if (isFreeOn(f, cx, cz, margin)) return { x: cx, z: cz };
     for (let radius = 0.7; radius <= 7.5; radius += 0.55) {
       for (let i = 0; i < 16; i++) {
         const a = (i / 16) * Math.PI * 2;
-        const nx = clamp(cx + Math.cos(a) * radius, HALL.minX + 0.8, HALL.maxX - 0.8);
-        const nz = clamp(cz + Math.sin(a) * radius, -16.4, HALL.maxZ - 0.8);
-        if (isFree(nx, nz)) return { x: nx, z: nz };
+        const nx = clamp(cx + Math.cos(a) * radius, bounds.minX, bounds.maxX);
+        const nz = clamp(cz + Math.sin(a) * radius, bounds.minZ, bounds.maxZ);
+        if (isFreeOn(f, nx, nz, margin)) return { x: nx, z: nz };
       }
     }
-    return { x: 0, z: 22 };
+    return f === 0 ? { x: 0, z: 22 } : { x: cx, z: cz };
+  };
+
+  const setVisibleFloor = (level) => {
+    const f = clamp(Math.round(Number(level) || 0), 0, 2);
+    floorGroups.forEach((g, i) => { g.visible = i === f; });
+  };
+
+  // Repaint the wall screens when a worker's status changes (for example working -> done).
+  const updateRoomScreens = (projects) => {
+    if (!Array.isArray(projects)) return;
+    for (const scr of roomScreens) {
+      const project = projects.find((p) => p && (p.id === scr.dept.id || p.name === scr.dept.name));
+      if (!project) continue;
+      const chats = scr.dept.spotIds
+        .map((key) => {
+          const sp = spotByKey.get(key);
+          return sp ? (project.chats || []).find((c) => c && c.id === sp.chat.id) || sp.chat : null;
+        })
+        .filter(Boolean);
+      const sig = chats.map((c) => c.status).join(',');
+      if (sig === scr.sig) continue;
+      scr.sig = sig;
+      drawRoomScreenInto(scr.ctx, scr.width, scr.height, scr.dept, chats);
+      scr.texture.needsUpdate = true;
+    }
   };
 
   let disposed = false;
@@ -704,23 +1061,25 @@ export function createOffice(scene, physicsWorld, layout) {
     if (disposed) return;
     disposed = true;
     for (const body of staticBodies) physicsWorld.removeBody(body);
-    scene.remove(root);
-    root.traverse((obj) => {
-      if (obj.isMesh) {
-        if (obj.geometry) obj.geometry.dispose();
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) {
-          if (!m) continue;
-          if (m.map) m.map.dispose();
-          m.dispose();
+    for (const g of floorGroups) {
+      scene.remove(g);
+      g.traverse((obj) => {
+        if (obj.isMesh) {
+          if (obj.geometry) obj.geometry.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (!m) continue;
+            if (m.map) m.map.dispose();
+            m.dispose();
+          }
         }
-      }
-    });
+      });
+    }
     for (const m of matCache.values()) m.dispose();
     matCache.clear();
   };
 
-  return { root, obstacles, staticBodies, buffy, findFreeSpot, dispose, layout };
+  return { root, obstacles, floorObstacles, staticBodies, buffy, findFreeSpot, setVisibleFloor, updateRoomScreens, dispose, layout, glassWalls: glassWallCount, roomScreens: roomScreens.length };
 }
 
 function buildBuffy(root, mat, rounded, addMesh, addBox, addStaticBox) {

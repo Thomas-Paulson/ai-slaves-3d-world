@@ -249,6 +249,20 @@ export class Sfx {
     this.tone({ freq: 390, to: 520, dur: 0.08, type: 'square', gain: 0.08, delay: 0.05 });
   }
 
+  // A wooden swat: short crack and a low knock.
+  bat() {
+    this.noise({ dur: 0.07, gain: 0.45, freq: 760, sweepTo: 260, type: 'bandpass', q: 0.8 });
+    this.tone({ freq: 130, to: 62, dur: 0.16, type: 'triangle', gain: 0.55 });
+    this.tone({ freq: 520, to: 360, dur: 0.06, type: 'square', gain: 0.08 });
+  }
+
+  // A cartoon bang: noisy pop, low thump and a little ring.
+  gun() {
+    this.noise({ dur: 0.14, gain: 0.48, freq: 1600, sweepTo: 320, type: 'lowpass', q: 0.6 });
+    this.tone({ freq: 210, to: 55, dur: 0.18, type: 'square', gain: 0.28 });
+    this.tone({ freq: 1400, to: 520, dur: 0.09, type: 'sawtooth', gain: 0.08 });
+  }
+
   boing() {
     this.tone({ freq: 170, to: 430, dur: 0.16, type: 'sine', gain: 0.35 });
     this.tone({ freq: 430, to: 210, dur: 0.22, type: 'sine', gain: 0.22, delay: 0.15 });

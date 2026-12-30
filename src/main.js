@@ -8,10 +8,11 @@ import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
 import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS } from './bridge.js';
 import { createLightingRig } from './lighting.js';
-import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT } from './tower.js';
+import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, drawGameCover } from './tower.js';
 import { EggSystem } from './eggs.js';
 import { PhoneSystem } from './phones.js';
 import { ChatterPack } from './chatter.js';
+import { reportsForChat, formatReportDate, drawReportPicture, reportStatusClass } from './reports.js';
 
 const $ = (id) => document.getElementById(id);
 const dom = {
@@ -23,7 +24,12 @@ const dom = {
   panelStatus: $('panelStatus'), panelSite: $('panelSite'), panelTitle: $('panelTitle'),
   panelMessage: $('panelMessage'), noteInput: $('noteInput'), sendNoteBtn: $('sendNoteBtn'),
   wakeBtn: $('wakeBtn'), noteFeedback: $('noteFeedback'), fatal: $('fatal'),
-  touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct')
+  touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct'),
+  reportCard: $('reportCard'), reportCount: $('reportCount'), reportShot: $('reportShot'), reportImage: $('reportImage'),
+  reportStatus: $('reportStatus'), reportWorker: $('reportWorker'), reportFile: $('reportFile'), reportDate: $('reportDate'),
+  reportSummary: $('reportSummary'), reportPrev: $('reportPrev'), reportNext: $('reportNext'),
+  lookCard: $('lookCard'), lookClose: $('lookClose'), lookCover: $('lookCover'), lookName: $('lookName'),
+  lookPrice: $('lookPrice'), lookTagline: $('lookTagline'), lookPutBack: $('lookPutBack'), lookFeedback: $('lookFeedback')
 };
 const slots = [...document.querySelectorAll('.slot')];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -63,7 +69,9 @@ dom.game.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 180);
+// A phone held upright has a very narrow side-to-side view, so open the lens a little there.
+const fovFor = () => (window.innerWidth / window.innerHeight < 0.75 ? 82 : 72);
+const camera = new THREE.PerspectiveCamera(fovFor(), window.innerWidth / window.innerHeight, 0.05, 180);
 camera.rotation.order = 'YXZ';
 camera.position.set(0, 1.68, 23.6);
 scene.add(camera);
@@ -99,9 +107,24 @@ const state = {
   badgeMode: 'demo',
   pendingCount: 0,
   selectedTool: 'whip',
+  weapons: { bat: false, gun: false },
+  heldBox: '',
+  lookOpen: false,
+  launcherLast: null,
+  launcherScreenSig: '',
+  meetingTargetId: '',
+  meetingLast: null,
+  meetingPressSeq: 0,
+  meetingScreenSig: '',
+  pendingSpeech: [],
+  speechLog: [],
   panelOpen: false,
   panelSpot: null,
   panelWorker: null,
+  reportList: [],
+  reportIndex: 0,
+  reportWorkerId: '',
+  reportEntryKey: '',
   pointerLocked: false,
   fallback: false,
   lockFailed: false,
@@ -167,6 +190,15 @@ const STAMP_WORDS = {
   PROMOTED: ['PROMOTED?! I KNEW IT!', 'A PROMOTION! FINALLY!', 'DOES IT COME WITH A RAISE?', 'I AM MOVING UP IN THE WORLD!'],
   FIRED: ['FIRED?! ON A TUESDAY?!', 'I NEED A UNION!', 'NOT AGAIN!', 'I BLAME THE WHIP!']
 };
+const BAT_LINE_ONE = "Ow! I'm calling human resources!";
+const BAT_LINE_TWO = 'Buddy, I am HR.';
+const GUN_LINES = [
+  'IS THAT A TOY? THAT IS NOT A TOY!',
+  'OW! I AM CALLING SECURITY!',
+  'I WAS COMPILING!',
+  'PUT THAT CANNON AWAY!',
+  'WHO BRINGS A GUN TO A STANDUP?'
+];
 const BUFFY_LINES = ['Keep herding, Thomas.', 'I see everything from up here.', 'Less whipping, more typing.', 'Have you tried turning them off and on again?', 'I am not angry. I am just disappointed.', 'This office runs on coffee and fear. Mostly coffee.'];
 const BUFFY_HIT_LINES = ['Nice try, Thomas.', 'I sign your pay, remember?', 'Do not make me come down there.', 'Cute. Now get back to work.', 'I have a big desk and a long memory.'];
 const TANNOY_LINES = [
@@ -334,6 +366,8 @@ function addBubble(anchor, text, kind = '') {
   el.textContent = text;
   dom.bubbles.appendChild(el);
   bubbles.push({ el, anchor, until: simTime + (kind === 'zzz' ? 3.0 : 3.2) });
+  state.speechLog.push({ text, workerId: anchor.id || null, at: Number(simTime.toFixed(2)) });
+  if (state.speechLog.length > 60) state.speechLog.shift();
 }
 
 function removeBubbleAt(i) {
@@ -353,6 +387,11 @@ function updateBubbles() {
     const b = bubbles[i];
     if (simTime >= b.until) {
       removeBubbleAt(i);
+      continue;
+    }
+    const anchorFloor = b.anchor && b.anchor.spot ? (b.anchor.spot.floor || 0) : (b.anchor === buffyAnchor ? 0 : null);
+    if (anchorFloor !== null && anchorFloor !== state.floor) {
+      b.el.style.display = 'none';
       continue;
     }
     b.anchor.getHeadWorld(TMP_A);
@@ -393,30 +432,24 @@ function collidesAt(x, z) {
   return false;
 }
 
-// Hide everything that belongs to the Operations hall (floor 0) while the player is upstairs.
-function hideOperationsLayer() {
-  if (state.office) state.office.root.visible = false;
-  if (state.props) state.props.root.visible = false;
+// Keep each worker on the floor where its desk stands.
+function syncWorkerVisibility() {
   for (const w of state.workers) {
-    w.root.visible = false;
-    for (const m of w.ragdollMeshes) m.visible = false;
+    const on = (w.spot.floor || 0) === state.floor;
+    if (w.state === 'ragdoll') {
+      if (w.root.visible) w.root.visible = false;
+      for (const m of w.ragdollMeshes) m.visible = on;
+    } else {
+      w.root.visible = on;
+    }
   }
 }
 
-// Show only the layers of the current floor: tower floor, phones, eggs, and (on floor 0) the office.
+// Show only the layers of the current floor: that floor's shell, its departments, desks, workers, phones and eggs.
 function applyFloorVisibility() {
-  const onOps = state.floor === 0;
-  if (state.office) state.office.root.visible = onOps;
-  if (state.props) state.props.root.visible = onOps;
-  for (const w of state.workers) {
-    if (onOps) {
-      w.root.visible = w.state !== 'ragdoll';
-      for (const m of w.ragdollMeshes) m.visible = true;
-    } else {
-      w.root.visible = false;
-      for (const m of w.ragdollMeshes) m.visible = false;
-    }
-  }
+  if (state.office) state.office.setVisibleFloor(state.floor);
+  if (state.props) state.props.root.visible = true;
+  syncWorkerVisibility();
   if (state.tower) state.tower.showFloor(state.floor);
   if (state.phones) state.phones.setFloor(state.floor);
   if (state.eggs) state.eggs.setFloor(state.floor);
@@ -457,6 +490,10 @@ function applyFloorChange(level, opts = {}) {
 function rebuildOffice() {
   const hadPanel = state.panelOpen;
   if (hadPanel) hidePanelNoRelock();
+  if (state.lookOpen) {
+    if (state.heldBox) state.tower?.shop.putBack(state.heldBox);
+    hideLookCardNoRelock();
+  }
   for (const w of state.workers) w.dispose();
   state.workers = [];
   state.workerById = new Map();
@@ -471,7 +508,7 @@ function rebuildOffice() {
   clearBubbles();
 
   state.layout = computeLayout(state.projects);
-  state.office = createOffice(scene, physics, state.layout);
+  state.office = createOffice(scene, physics, state.layout, state.tower);
   state.props = new PropSystem(scene, physics, state.layout);
   state.workers = state.layout.spots.map((spot, i) => new Worker({
     scene,
@@ -480,7 +517,7 @@ function rebuildOffice() {
     index: i,
     onSay: (worker, text, kind) => addBubble(worker, text, kind),
     onSit: (worker) => state.props?.resetChair(worker.spot),
-    findFreeSpot: state.office.findFreeSpot
+    findFreeSpot: (x, z, floor) => state.office.findFreeSpot(x, z, floor)
   }));
   state.workerById = new Map(state.workers.map((w) => [w.id, w]));
   state.signature = signatureOf(state.projects);
@@ -514,6 +551,7 @@ function applyOffice(data, badgeMode) {
       const chat = project?.chats.find((c) => c.id === w.chatId);
       if (chat) w.setData(chat);
     }
+    if (state.office && state.office.updateRoomScreens) state.office.updateRoomScreens(projects);
     updateStats();
   }
   updateBadge();
@@ -638,7 +676,7 @@ function beginFallback() {
 }
 
 function isPlaying() {
-  return !state.panelOpen && (state.pointerLocked || state.fallback);
+  return !state.panelOpen && !state.lookOpen && (state.pointerLocked || state.fallback);
 }
 
 // ---------- Aiming ----------
@@ -660,16 +698,21 @@ function pickAim({ range, coneCos, kinds }) {
     if (!best || score < best.score) best = { kind, obj, point: point.clone(), score, dist };
   };
   const onOps = state.floor === 0;
-  if (onOps && kinds.includes('worker')) {
-    for (const w of state.workers) consider('worker', w, w.getAimPoint(TMP_A), 0);
-  }
-  if (onOps && kinds.includes('desk')) {
+  if (kinds.includes('worker')) {
     for (const w of state.workers) {
-      consider('desk', w, TMP_A.set(w.spot.x, DESK_TOP + 0.5, w.spot.deskZ + 0.4), 0.02);
+      if ((w.spot.floor || 0) === state.floor) consider('worker', w, w.getAimPoint(TMP_A), 0);
     }
   }
-  if (onOps && kinds.includes('prop') && state.props) {
-    for (const t of state.props.getPropTargets()) consider('prop', t, t.point, 0.025);
+  if (kinds.includes('desk')) {
+    for (const w of state.workers) {
+      if ((w.spot.floor || 0) !== state.floor) continue;
+      consider('desk', w, TMP_A.set(w.spot.x, DESK_TOP + 0.5 + (w.spot.baseY || 0), w.spot.deskZ + 0.4), 0.02);
+    }
+  }
+  if (kinds.includes('prop') && state.props) {
+    for (const t of state.props.getPropTargets()) {
+      if ((t.spot.floor || 0) === state.floor) consider('prop', t, t.point, 0.025);
+    }
   }
   if (onOps && kinds.includes('buffy') && state.office) {
     consider('buffy', state.office.buffy, state.office.buffy.aimPoint, 0.01);
@@ -679,6 +722,18 @@ function pickAim({ range, coneCos, kinds }) {
   }
   if (kinds.includes('egg') && state.eggs) {
     for (const t of state.eggs.getTargets(state.floor)) consider('egg', t.egg, t.point, 0.012);
+  }
+  if (kinds.includes('meeting') && state.tower?.meeting) {
+    for (const t of state.tower.meeting.getTargets(state.floor)) consider('meeting', t, t.point, 0.004);
+  }
+  if (kinds.includes('armory') && state.tower?.armory) {
+    for (const t of state.tower.armory.getTargets(state.floor)) consider('armory', t, t.point, 0.004);
+  }
+  if (kinds.includes('launcher') && state.tower?.launcher) {
+    for (const t of state.tower.launcher.getTargets(state.floor)) consider('launcher', t, t.point, 0.004);
+  }
+  if (kinds.includes('shop') && state.tower?.shop) {
+    for (const t of state.tower.shop.getTargets(state.floor)) consider('shop', t, t.point, 0.006);
   }
   return best;
 }
@@ -693,7 +748,7 @@ function updateAimUi() {
   const lift = state.tower?.lift;
   const liftPrompt = lift ? lift.getPrompt(player.x, player.z) : null;
   const toolTarget = pickAim({ range: def.range, coneCos: def.cone, kinds: ['worker', 'prop', 'buffy'] });
-  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg'] });
+  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg', 'meeting', 'armory', 'launcher', 'shop'] });
   dom.crosshair.classList.toggle('hot', Boolean(toolTarget || target || liftPrompt));
   if (liftPrompt) {
     setPrompt('E', liftPrompt, true);
@@ -715,7 +770,7 @@ function updateAimUi() {
       setPrompt('E', `Poke ${shortTitle(w.title, 34)}`, true);
     }
   } else if (target.kind === 'desk') {
-    setPrompt('E', `Read monitor & open desk: ${shortTitle(target.obj.title, 40)}`);
+    setPrompt('E', `Read monitor report: ${shortTitle(target.obj.title, 40)}`);
   } else if (target.kind === 'phone') {
     const p = target.obj;
     if (p.state === 'ringing') setPrompt('E', `Answer: ${p.label}`, true);
@@ -724,6 +779,14 @@ function updateAimUi() {
     else setPrompt(null, `${p.label} is idle. It rings now and then.`);
   } else if (target.kind === 'egg') {
     setPrompt('E', `Collect golden egg (${state.eggs.foundCount + 1}/${state.eggs.count})`, true);
+  } else if (target.kind === 'meeting') {
+    setPrompt('E', `Press: ${target.obj.label}`, true);
+  } else if (target.kind === 'armory') {
+    setPrompt('E', `Take ${target.obj.label.toLowerCase()}`, true);
+  } else if (target.kind === 'launcher') {
+    setPrompt('E', 'Launch the finished game (opens its own page)', true);
+  } else if (target.kind === 'shop') {
+    setPrompt('E', `Pick up ${target.obj.name} (${target.obj.price})`, true);
   } else {
     setPrompt('E', 'Talk to Buffy');
   }
@@ -732,6 +795,8 @@ function updateAimUi() {
 // ---------- Interaction ----------
 function wakeWorker(worker) {
   if (!worker) return false;
+  state.meetingTargetId = worker.id;
+  state.meetingScreenSig = '';
   if (!worker.isSleepy()) {
     pokeWorker(worker);
     if (state.panelOpen && state.panelWorker === worker) {
@@ -755,6 +820,8 @@ function wakeWorker(worker) {
 
 function pokeWorker(worker) {
   if (!worker || worker.state === 'ragdoll') return false;
+  state.meetingTargetId = worker.id;
+  state.meetingScreenSig = '';
   worker.poke();
   sfx.poke();
   addBubble(worker, ChatterPack.pick('poke', `${worker.id}-${worker.hitCount || 0}-${simTime.toFixed(2)}`), '');
@@ -777,7 +844,7 @@ function interact() {
   if (!isPlaying()) return;
   const lift = state.tower?.lift;
   if (lift && lift.tryInteract(player.x, player.z)) return;
-  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg'] });
+  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg', 'meeting', 'armory', 'launcher', 'shop'] });
   if (!target) return;
   if (target.kind === 'worker') {
     const w = target.obj;
@@ -813,6 +880,14 @@ function interact() {
     pops.spawn(`EGG ${res.found}/${res.total}`, TMP_B.set(target.point.x, target.point.y + 0.5, target.point.z), { bg: '#ffc83d', color: '#4a2b00', size: 1.05, life: 1.5 });
     toast(`Golden egg ${res.found}/${res.total}! ${res.joke}`, 'good', 3400);
     updateFloorBadge();
+  } else if (target.kind === 'meeting') {
+    pressMeetingButton(target.obj.key);
+  } else if (target.kind === 'armory') {
+    pickUpWeapon(target.obj.type);
+  } else if (target.kind === 'launcher') {
+    pressLauncher();
+  } else if (target.kind === 'shop') {
+    pickUpBox(target.obj.id);
   }
 }
 
@@ -823,7 +898,106 @@ function tidyUp() {
   toast('Tidied up. Every mug is back on its desk and every monitor is upright.', 'good', 2400);
 }
 
-// ---------- Desk panel ----------
+// ---------- Desk panel and monitor reports ----------
+function entryKey(entry) {
+  return `${entry.owner.id}|${entry.report.key}`;
+}
+
+// Reports for the opened worker first, then the other workers in the same project room.
+function buildReportList(worker) {
+  if (!worker || !worker.spot) return [];
+  const dept = worker.spot.dept;
+  const mates = state.workers
+    .filter((w) => w.spot && w.spot.dept === dept)
+    .sort((a, b) => (b === worker ? 1 : 0) - (a === worker ? 1 : 0) || a.spot.index - b.spot.index);
+  const out = [];
+  for (const w of mates) {
+    const project = state.projects.find((p) => p && p.id === w.spot.project.id);
+    const liveChat = project && Array.isArray(project.chats) ? project.chats.find((c) => c && c.id === w.chatId) : null;
+    const base = w.spot.chat || {};
+    const chat = {
+      ...base,
+      ...(liveChat || {}),
+      title: w.title,
+      status: w.status,
+      lastMessage: w.lastMessage,
+      updated: (liveChat && liveChat.updated) || base.updated || '',
+      reports: (liveChat && Array.isArray(liveChat.reports) && liveChat.reports.length ? liveChat.reports : base.reports) || []
+    };
+    for (const report of reportsForChat(chat, w.spot.project)) out.push({ owner: w, report });
+  }
+  return out;
+}
+
+function fillReport(worker) {
+  if (!worker || !dom.reportCard) return;
+  const list = buildReportList(worker);
+  if (state.reportWorkerId !== worker.id) {
+    state.reportWorkerId = worker.id;
+    state.reportIndex = 0;
+    state.reportEntryKey = '';
+  }
+  let idx = state.reportIndex;
+  if (state.reportEntryKey) {
+    const found = list.findIndex((e) => entryKey(e) === state.reportEntryKey);
+    if (found >= 0) idx = found;
+  }
+  idx = list.length ? ((idx % list.length) + list.length) % list.length : 0;
+  state.reportList = list;
+  state.reportIndex = idx;
+  const entry = list[idx] || null;
+  state.reportEntryKey = entry ? entryKey(entry) : '';
+  dom.reportCount.textContent = list.length ? `Report ${idx + 1} of ${list.length}` : 'No report yet';
+  dom.reportPrev.disabled = list.length < 2;
+  dom.reportNext.disabled = list.length < 2;
+  if (!entry) {
+    dom.reportWorker.textContent = '';
+    dom.reportFile.textContent = '';
+    dom.reportDate.textContent = '';
+    dom.reportSummary.textContent = 'This worker has not filed a report yet.';
+    dom.reportStatus.textContent = '';
+    dom.reportStatus.className = 'report-status idle hidden';
+    dom.reportImage.classList.add('hidden');
+    dom.reportShot.classList.remove('hidden');
+    return;
+  }
+  const { owner, report } = entry;
+  dom.reportWorker.textContent = `${owner.workerName || 'Worker'} · ${owner.job || 'AI Worker'}`;
+  dom.reportFile.textContent = report.file;
+  dom.reportDate.textContent = formatReportDate(report.date);
+  dom.reportStatus.textContent = report.status;
+  dom.reportStatus.className = `report-status ${reportStatusClass(report.status)}`;
+  dom.reportSummary.textContent = report.summary || '';
+  // Always draw the made-in-code picture. A report may also point at a real image file.
+  drawReportPicture(dom.reportShot, report, owner.spot.dept.style, `${entryKey(entry)}|${owner.workerName || ''}`);
+  if (report.image) {
+    dom.reportImage.onload = () => {
+      dom.reportImage.classList.remove('hidden');
+      dom.reportShot.classList.add('hidden');
+    };
+    dom.reportImage.onerror = () => {
+      dom.reportImage.classList.add('hidden');
+      dom.reportShot.classList.remove('hidden');
+    };
+    dom.reportImage.classList.add('hidden');
+    dom.reportShot.classList.remove('hidden');
+    dom.reportImage.src = report.image;
+    dom.reportImage.alt = `Picture for ${report.title}`;
+  } else {
+    dom.reportImage.classList.add('hidden');
+    dom.reportImage.removeAttribute('src');
+    dom.reportShot.classList.remove('hidden');
+  }
+}
+
+function stepReport(delta) {
+  if (!state.panelOpen || !state.panelWorker || state.reportList.length < 2) return;
+  state.reportIndex = (state.reportIndex + delta + state.reportList.length) % state.reportList.length;
+  state.reportEntryKey = entryKey(state.reportList[state.reportIndex]);
+  fillReport(state.panelWorker);
+  sfx.click();
+}
+
 function fillPanel(worker) {
   if (!worker) return;
   const mood = worker.effectiveMood();
@@ -837,6 +1011,7 @@ function fillPanel(worker) {
   dom.panelMessage.textContent = worker.lastMessage || 'No message snippet yet. The userscript sends the last message from an open chat.';
   dom.wakeBtn.textContent = worker.isSleepy() ? 'WAKE WORKER' : 'POKE WORKER';
   dom.wakeBtn.disabled = worker.state !== 'desk';
+  fillReport(worker);
 }
 
 function openPanel(worker) {
@@ -844,6 +1019,8 @@ function openPanel(worker) {
   state.panelOpen = true;
   state.panelSpot = worker.spot;
   state.panelWorker = worker;
+  state.meetingTargetId = worker.id;
+  state.meetingScreenSig = '';
   keys.clear();
   player.dragging = false;
   resetTouchInput();
@@ -856,8 +1033,9 @@ function openPanel(worker) {
   dom.noteFeedback.className = 'note-feedback';
   dom.sendNoteBtn.disabled = false;
   if (document.pointerLockElement) document.exitPointerLock();
+  // Focus the panel itself, not the note box, so A and D switch reports straight away.
   setTimeout(() => {
-    try { dom.noteInput.focus({ preventScroll: true }); } catch { /* ignore */ }
+    try { dom.panel.focus({ preventScroll: true }); } catch { /* ignore */ }
   }, 40);
 }
 
@@ -866,6 +1044,10 @@ function hidePanelNoRelock() {
   state.panelOpen = false;
   state.panelSpot = null;
   state.panelWorker = null;
+  state.reportList = [];
+  state.reportIndex = 0;
+  state.reportWorkerId = '';
+  state.reportEntryKey = '';
   try { dom.noteInput.blur(); } catch { /* ignore */ }
 }
 
@@ -921,9 +1103,253 @@ async function handleSendNote() {
   }
 }
 
+// ---------- Meeting room and armory ----------
+function meetingTargetWorker() {
+  const chosen = state.meetingTargetId ? state.workerById.get(state.meetingTargetId) : null;
+  if (chosen && chosen.spot) return chosen;
+  const room = state.tower?.meeting?.room || MEETING_ROOM;
+  const onFloor = state.workers.filter((w) => w.spot && (w.spot.floor || 0) === room.floor);
+  const list = onFloor.length ? onFloor : state.workers.filter((w) => w.spot);
+  let best = null;
+  let bestD = Infinity;
+  for (const w of list) {
+    const dx = (w.spot.seatX ?? w.spot.x ?? 0) - room.cx;
+    const dz = (w.spot.seatZ ?? w.spot.deskZ ?? 0) - room.cz;
+    const penalty = (w.spot.floor || 0) === room.floor ? 0 : 10000;
+    const d = dx * dx + dz * dz + penalty;
+    if (d < bestD) { bestD = d; best = w; }
+  }
+  return best;
+}
+
+function meetingInfo() {
+  const w = meetingTargetWorker();
+  return {
+    floor: MEETING_ROOM.floor,
+    target: w ? { id: w.id, chatId: w.chatId, title: w.title, name: w.workerName || '', job: w.job || '' } : null,
+    last: state.meetingLast,
+    buttons: MEETING_BUTTONS.map((b) => b.label)
+  };
+}
+
+function syncMeetingScreen() {
+  const meeting = state.tower?.meeting;
+  if (!meeting) return;
+  const w = meetingTargetWorker();
+  const last = state.meetingLast;
+  const sig = `${w ? `${w.id}|${w.workerName || w.title}|${w.job || ''}` : '-'}|${last ? `${last.text}|${last.worker || ''}` : ''}`;
+  if (sig === state.meetingScreenSig) return;
+  state.meetingScreenSig = sig;
+  meeting.setScreen({
+    targetName: w ? (w.workerName || w.title) : '',
+    targetJob: w ? (w.job || 'AI Worker') : '',
+    lastMessage: last ? last.text : '',
+    lastWorker: last ? last.worker : ''
+  });
+}
+
+async function pressMeetingButton(key) {
+  const btn = MEETING_BUTTONS.find((b) => b.key === key);
+  const meeting = state.tower?.meeting;
+  if (!btn || !meeting) return { ok: false, error: 'No such meeting button.' };
+  meeting.press(key);
+  if (state.startedOnce) sfx.click();
+  const worker = meetingTargetWorker();
+  if (!worker) {
+    const error = 'No worker to message yet. Open a desk first.';
+    toast(error, 'bad', 3200);
+    sfx.error();
+    return { ok: false, error };
+  }
+  if (state.badgeMode === 'demo' || state.badgeMode === 'demo-wait') {
+    const error = 'Demo office: meeting messages do not go anywhere. Start the bridge and the userscript for real chats.';
+    toast(error, 'bad', 4200);
+    sfx.error();
+    return { ok: false, reason: 'demo', error, chatId: worker.chatId, text: btn.label };
+  }
+  if (state.badgeMode === 'feed') {
+    const error = 'The Freebuff live feed is read-only. Meeting messages need this PC bridge and the userscript.';
+    toast(error, 'bad', 4200);
+    sfx.error();
+    return { ok: false, reason: 'feed', error, chatId: worker.chatId, text: btn.label };
+  }
+  // Only the most recent button press may update the screen, even if replies arrive out of order.
+  const seq = ++state.meetingPressSeq;
+  const res = await sendNote({ chatId: worker.chatId, text: btn.label });
+  const name = worker.workerName || shortTitle(worker.title, 36);
+  if (res.ok) {
+    if (seq === state.meetingPressSeq) {
+      state.meetingLast = { key: btn.key, text: btn.label, workerId: worker.id, worker: name, at: Date.now() };
+      state.meetingScreenSig = '';
+      syncMeetingScreen();
+    }
+    sfx.send();
+    toast(res.duplicate ? `"${btn.label}" is already waiting for ${name}.` : `"${btn.label}" posted to ${name}'s chat.`, 'good', 3600);
+    return { ok: true, duplicate: Boolean(res.duplicate), chatId: worker.chatId, text: btn.label, workerId: worker.id };
+  }
+  sfx.error();
+  const error = res.error || 'Could not queue the meeting message.';
+  toast(error, 'bad', 3800);
+  return { ok: false, error, chatId: worker.chatId, text: btn.label, workerId: worker.id };
+}
+
+function pickUpWeapon(type) {
+  const armory = state.tower?.armory;
+  const def = TOOLS[type];
+  if (!armory || !def || !def.weapon) return { ok: false, error: 'Unknown weapon.' };
+  if (!armory.take(type)) return { ok: false, error: 'That weapon is already taken.' };
+  state.weapons[type] = true;
+  refreshHotbar();
+  selectTool(type, false);
+  sfx.send();
+  toast(`Picked up the ${def.label.toLowerCase()}.`, 'good', 2600);
+  return { ok: true, tool: type, selectedTool: state.selectedTool };
+}
+
+// ---------- Ground floor: game launcher screen and game shop ----------
+function launchTargetUrl() {
+  try { return new URL('./index.html', window.location.href).href; } catch { return 'index.html'; }
+}
+
+function displayUrl(url) {
+  return String(url || '').replace(/^https?:\/\//, '');
+}
+
+function launcherInfo() {
+  const url = launchTargetUrl();
+  const screen = state.tower?.launcher ? state.tower.launcher.getScreen() : { launches: '', url: displayUrl(url), status: 'ready' };
+  const last = state.launcherLast;
+  return {
+    floor: LAUNCHER.floor,
+    launches: 'AI Slaves 3D World — the finished game',
+    opens: "The game's own page in a new tab",
+    target: displayUrl(url),
+    fullTarget: url,
+    status: last ? last.status : 'ready',
+    last: last ? { ...last } : null,
+    screen: { ...screen }
+  };
+}
+
+function syncLauncherScreen() {
+  const launcher = state.tower?.launcher;
+  if (!launcher) return;
+  const url = displayUrl(launchTargetUrl());
+  const status = state.launcherLast ? state.launcherLast.status : 'ready';
+  const sig = `${url}|${status}`;
+  if (sig === state.launcherScreenSig) return;
+  state.launcherScreenSig = sig;
+  launcher.setScreen({ launches: "The game's own page — opens in a new tab", url, status });
+}
+
+function pressLauncher() {
+  const launcher = state.tower?.launcher;
+  if (!launcher) return { ok: false, error: 'No launcher screen.' };
+  launcher.press();
+  if (state.startedOnce) sfx.click();
+  const url = launchTargetUrl();
+  let win = null;
+  try { win = window.open(url, '_blank'); } catch { win = null; }
+  if (win) {
+    try { win.opener = null; } catch { /* ignore */ }
+    state.launcherLast = { ok: true, status: 'launched', url: displayUrl(url), at: Date.now() };
+    sfx.send();
+    toast(`Launching the finished game: "AI Slaves 3D World" opens its own page in a new tab (${displayUrl(url)}).`, 'good', 4200);
+  } else {
+    state.launcherLast = { ok: false, status: 'same-tab', url: displayUrl(url), at: Date.now() };
+    sfx.send();
+    toast(`Pop-up blocked. Opening the finished game's own page in this tab: ${displayUrl(url)}`, '', 3800);
+    try { window.location.assign(url); } catch { /* ignore */ }
+  }
+  state.launcherScreenSig = '';
+  syncLauncherScreen();
+  return { ok: Boolean(win), status: state.launcherLast.status, url: displayUrl(url) };
+}
+
+function shopInfo() {
+  const list = state.tower?.shop
+    ? state.tower.shop.list()
+    : SHOP_GAMES.map((g) => ({ id: g.id, name: g.name, price: g.price, tagline: g.tagline, cover: g.art, taken: false }));
+  const held = state.heldBox ? SHOP_GAMES.find((g) => g.id === state.heldBox) || null : null;
+  return {
+    games: list,
+    held: state.heldBox || null,
+    looking: Boolean(state.lookOpen),
+    look: held ? {
+      id: held.id,
+      name: held.name,
+      price: held.price,
+      tagline: held.tagline,
+      cover: held.art,
+      shownName: dom.lookName ? dom.lookName.textContent : '',
+      shownPrice: dom.lookPrice ? dom.lookPrice.textContent : ''
+    } : null
+  };
+}
+
+function fillLookCard(game) {
+  dom.lookName.textContent = game.name;
+  dom.lookPrice.textContent = game.price;
+  dom.lookTagline.textContent = game.tagline || '';
+  const ctx = dom.lookCover.getContext('2d');
+  drawGameCover(ctx, dom.lookCover.width, dom.lookCover.height, game);
+  dom.lookCover.dataset.game = game.id;
+  dom.lookCover.dataset.drawn = '1';
+}
+
+function pickUpBox(id) {
+  const shop = state.tower?.shop;
+  const game = shop ? shop.take(id) : null;
+  if (!game) return { ok: false, error: 'That box is not on the shelf.' };
+  state.heldBox = id;
+  state.lookOpen = true;
+  keys.clear();
+  player.dragging = false;
+  resetTouchInput();
+  fillLookCard(game);
+  dom.lookCard.classList.remove('hidden');
+  dom.overlay.classList.add('hidden');
+  hidePrompt();
+  if (state.startedOnce) sfx.send();
+  if (document.pointerLockElement) document.exitPointerLock();
+  return { ok: true, id, name: game.name, price: game.price, cover: game.art, looking: true };
+}
+
+function hideLookCardNoRelock() {
+  if (dom.lookCard) dom.lookCard.classList.add('hidden');
+  state.lookOpen = false;
+  state.heldBox = '';
+  hidePrompt();
+}
+
+function putBackBox(relock = true) {
+  if (!state.heldBox) { hideLookCardNoRelock(); return null; }
+  const id = state.heldBox;
+  state.tower?.shop.putBack(id);
+  hideLookCardNoRelock();
+  if (!relock) return id;
+  if (state.fallback) { sfx.start(); return id; }
+  requestStart();
+  return id;
+}
+
+function closeLookAndResume() {
+  if (!state.lookOpen) return;
+  putBackBox(true);
+}
+
 // ---------- Tools ----------
+function refreshHotbar() {
+  if (dom.hotbar) dom.hotbar.classList.toggle('many', Boolean(state.weapons?.bat || state.weapons?.gun));
+  for (const s of slots) {
+    const def = TOOLS[s.dataset.tool];
+    if (def && def.weapon) s.classList.toggle('hidden', !state.weapons[def.key]);
+  }
+}
+
 function selectTool(key, withSound = true) {
   if (!TOOLS[key]) return;
+  if (TOOLS[key].weapon && !state.weapons[key]) return;
   state.selectedTool = key;
   toolView.select(key);
   for (const s of slots) s.classList.toggle('active', s.dataset.tool === key);
@@ -938,7 +1364,18 @@ function applyHitToWorker(worker, def, dir) {
 
   let quip = null;
   let quipKind = '';
-  if (def.key === 'stamp') {
+  if (def.key === 'bat') {
+    // The worker calls HR, then HR answers.
+    quip = BAT_LINE_ONE;
+    quipKind = 'angry';
+    hitMarker(def.hitWord);
+    state.pendingSpeech = state.pendingSpeech.filter((p) => p.worker !== worker);
+    state.pendingSpeech.push({ worker, text: BAT_LINE_TWO, kind: 'angry', at: simTime + 1.5 });
+  } else if (def.key === 'gun') {
+    quip = GUN_LINES[(worker.hitCount || 0) % GUN_LINES.length];
+    quipKind = 'angry';
+    hitMarker(def.hitWord);
+  } else if (def.key === 'stamp') {
     const word = Math.random() < 0.5 ? 'FIRED' : 'PROMOTED';
     worker.stampWord = word;
     worker.stampLeft = 14;
@@ -1000,6 +1437,10 @@ function useTool() {
 
   const target = pickAim({ range: def.range, coneCos: def.cone, kinds: ['worker', 'prop', 'buffy'] });
   camera.getWorldDirection(TMP_FWD);
+  if (def.key === 'gun') {
+    toolView.getMuzzleWorld(TMP_A);
+    particles.burst(TMP_A, def.colors, 12, { speed: 2.4, up: 0.5, life: 0.3, gravity: 2 });
+  }
   if (!target) {
     if (def.key === 'whip') {
       TMP_A.copy(camera.position).addScaledVector(TMP_FWD, 2.2);
@@ -1069,6 +1510,16 @@ function updateCamera() {
 
 function stepSim(dt) {
   simTime += dt;
+  // Queued speech lines (for example the second half of the bat/HR joke).
+  if (state.pendingSpeech.length) {
+    const due = state.pendingSpeech.filter((p) => p.at <= simTime);
+    if (due.length) {
+      state.pendingSpeech = state.pendingSpeech.filter((p) => p.at > simTime);
+      for (const p of due) {
+        if (p.worker && state.workerById.get(p.worker.id) === p.worker) addBubble(p.worker, p.text, p.kind || '');
+      }
+    }
+  }
   updatePlayer(dt);
   physics.step(1 / 60, dt, 4);
   for (const w of state.workers) w.update(dt, simTime);
@@ -1080,8 +1531,8 @@ function stepSim(dt) {
   if (state.rig) state.rig.update(dt);
   toolView.update(dt, simTime, player.moveAmount);
 
-  // Workers rebuild their meshes when they return to a desk, so hide the hall every frame upstairs.
-  if (state.floor !== 0) hideOperationsLayer();
+  // Keep every worker and ragdoll on the floor where its desk stands.
+  syncWorkerVisibility();
 
   // While riding, the cabin is sealed: no room bubbles should float over the doors.
   const riding = Boolean(state.tower?.lift.riding);
@@ -1090,15 +1541,15 @@ function stepSim(dt) {
   // Ambient office life: worker chatter, lobby/break-room talk, and the tannoy.
   if (!riding && simTime >= state.nextTalkAt) {
     state.nextTalkAt = simTime + 5.5 + Math.random() * 4.5;
-    if (state.floor === 0 && state.workers.length) {
-      const talkers = state.workers.filter((w) => w.state === 'desk');
+    if (state.workers.some((w) => w.state === 'desk' && (w.spot.floor || 0) === state.floor)) {
+      const talkers = state.workers.filter((w) => w.state === 'desk' && (w.spot.floor || 0) === state.floor);
       if (talkers.length) {
         const w = talkers[Math.floor(Math.random() * talkers.length)];
         const sleepy = w.effectiveMood() !== 'working';
         const cats = sleepy ? ['ambient.sleepy'] : ['ambient.typing', 'ambient.coffee', 'ambient.cubicle', 'ambient.boss'];
         const cat = cats[Math.floor(Math.random() * cats.length)];
         addBubble(w, ChatterPack.pick(cat, `${cat}-${w.index}-${state.ambientSerial++}-${simTime.toFixed(1)}`), '');
-        sfx.play('chatter', { x: w.spot.seatX, y: 1.4, z: w.spot.seatZ });
+        sfx.play('chatter', { x: w.spot.seatX, y: (w.spot.baseY || 0) + 1.4, z: w.spot.seatZ });
       }
     } else if (state.floor > 0 && state.tower) {
       const anchor = state.tower.getTalkAnchor(state.floor);
@@ -1130,6 +1581,8 @@ function stepSim(dt) {
 
   updateCamera();
   sfx.setListener(camera.position.x, camera.position.y, camera.position.z, player.yaw);
+  syncLauncherScreen();
+  syncMeetingScreen();
   updateBubbles();
   updateAimUi();
 }
@@ -1258,10 +1711,27 @@ document.addEventListener('pointerlockchange', () => {
 document.addEventListener('pointerlockerror', () => onPointerLockFailed());
 
 window.addEventListener('keydown', (e) => {
+  if (state.lookOpen) {
+    if (e.code === 'Escape' || e.code === 'KeyE') {
+      e.preventDefault();
+      closeLookAndResume();
+    }
+    return;
+  }
   if (state.panelOpen) {
     if (e.code === 'Escape') {
       e.preventDefault();
       closePanelAndResume();
+      return;
+    }
+    const tag = e.target && e.target.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    if (e.code === 'KeyA') {
+      e.preventDefault();
+      stepReport(-1);
+    } else if (e.code === 'KeyD') {
+      e.preventDefault();
+      stepReport(1);
     }
     return;
   }
@@ -1283,6 +1753,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit2') { selectTool('newspaper'); return; }
   if (e.code === 'Digit3') { selectTool('spray'); return; }
   if (e.code === 'Digit4') { selectTool('stamp'); return; }
+  if (e.code === 'Digit5') { selectTool('bat'); return; }
+  if (e.code === 'Digit6') { selectTool('gun'); return; }
   if (e.code === 'KeyE') { e.preventDefault(); interact(); return; }
   if (e.code === 'KeyF' && state.fallback) { e.preventDefault(); useTool(); return; }
   if (e.code === 'KeyR') { e.preventDefault(); tidyUp(); return; }
@@ -1299,7 +1771,7 @@ window.addEventListener('blur', () => {
 });
 
 window.addEventListener('mousemove', (e) => {
-  if (state.panelOpen) return;
+  if (state.panelOpen || state.lookOpen) return;
   if (state.pointerLocked) {
     player.yaw -= (e.movementX || 0) * 0.0022;
     player.pitch -= (e.movementY || 0) * 0.0020;
@@ -1315,7 +1787,7 @@ window.addEventListener('mousemove', (e) => {
 });
 
 renderer.domElement.addEventListener('mousedown', (e) => {
-  if (state.panelOpen) return;
+  if (state.panelOpen || state.lookOpen) return;
   if (state.pointerLocked) {
     if (e.button === 0) {
       e.preventDefault();
@@ -1346,7 +1818,7 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => {
   if (!isPlaying()) return;
   e.preventDefault();
-  const order = Object.keys(TOOLS);
+  const order = Object.keys(TOOLS).filter((k) => !TOOLS[k].weapon || state.weapons[k]);
   const idx = order.indexOf(state.selectedTool);
   const next = (idx + (e.deltaY > 0 ? 1 : -1) + order.length) % order.length;
   selectTool(order[next]);
@@ -1354,6 +1826,7 @@ window.addEventListener('wheel', (e) => {
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
+  camera.fov = fovFor();
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -1366,6 +1839,10 @@ dom.startBtn.addEventListener('click', () => {
 });
 dom.fallbackBtn.addEventListener('click', beginFallback);
 dom.panelClose.addEventListener('click', closePanelAndResume);
+dom.lookClose.addEventListener('click', closeLookAndResume);
+dom.lookPutBack.addEventListener('click', closeLookAndResume);
+dom.reportPrev.addEventListener('click', () => stepReport(-1));
+dom.reportNext.addEventListener('click', () => stepReport(1));
 dom.sendNoteBtn.addEventListener('click', handleSendNote);
 dom.wakeBtn.addEventListener('click', () => {
   const w = state.panelWorker;
@@ -1457,10 +1934,19 @@ window.__office = {
       sourceLine: dom.sourceLine ? dom.sourceLine.textContent : '',
       feedUpdatedAt: state.feedUpdatedAt,
       feedRefreshMs: LIVE_FEED_REFRESH_MS,
-      projects: (state.layout?.departments || []).map((d) => ({ name: d.name, site: d.site, chats: d.spotIds.length, overflow: d.overflow })),
+      projects: (state.layout?.departments || []).map((d) => ({ name: d.name, site: d.site, chats: d.spotIds.length, overflow: d.overflow, floor: d.floor, room: d.room })),
+      rooms: (state.layout?.departments || []).map((d) => ({ name: d.name, floor: d.floor, room: d.room, cx: d.centerX, cz: d.centerZ, width: d.width, depth: d.depth })),
+      workerFloors: [0, 1, 2].map((f) => state.workers.filter((w) => (w.spot.floor || 0) === f).length),
       workers: state.workers.length,
-      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, status: w.status, state: w.state, mood: w.effectiveMood() })),
+      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, name: w.workerName || '', job: w.job || '', status: w.status, state: w.state, mood: w.effectiveMood(), floor: w.spot.floor || 0 })),
       selectedTool: state.selectedTool,
+      weapons: { ...state.weapons },
+      meeting: meetingInfo(),
+      launcher: launcherInfo(),
+      shop: shopInfo(),
+      signs: CORRIDOR_SIGNS.map((s) => ({ key: s.key, arrow: s.arrow, title: s.title, sub: s.sub })),
+      bubbles: bubbles.map((b) => b.el.textContent),
+      speechLog: state.speechLog.slice(-30),
       floor: state.floor,
       floorShort: FLOOR_SHORT[state.floor],
       floorName: FLOOR_NAMES[state.floor],
@@ -1469,6 +1955,21 @@ window.__office = {
       eggs: { found: state.eggs ? state.eggs.foundCount : 0, total: state.eggs ? state.eggs.count : 0 },
       frames: state.frames,
       panelOpen: state.panelOpen,
+      panelReport: (() => {
+        if (!state.panelOpen || !state.reportList[state.reportIndex]) return null;
+        const e = state.reportList[state.reportIndex];
+        return {
+          ownerId: e.owner.id,
+          worker: e.owner.workerName || '',
+          job: e.owner.job || '',
+          file: e.report.file,
+          date: e.report.date,
+          status: e.report.status,
+          image: e.report.image || '',
+          index: state.reportIndex + 1,
+          count: state.reportList.length
+        };
+      })(),
       playing: isPlaying(),
       touch: TOUCH_UI,
       fallback: state.fallback,
@@ -1491,6 +1992,9 @@ window.__office = {
     const steps = Math.max(1, Math.round(total * 60));
     for (let i = 0; i < steps; i++) stepSim(1 / 60);
     return { ok: true, steps, state: this.getState() };
+  },
+  getDeskSigns() {
+    return state.workers.map((w) => ({ id: w.id, title: w.title, name: w.workerName || '', job: w.job || '', floor: w.spot.floor || 0 }));
   },
   getWorkerPositions() {
     return state.workers.map((w) => ({
@@ -1598,6 +2102,9 @@ window.__office = {
       eggs: eggs.map((e) => ({ id: e.id, floor: e.floor, found: e.found })),
       chatter: ChatterPack.stats(),
       audio: sfx.debugState(),
+      office: state.office
+        ? { glassWalls: state.office.glassWalls, roomScreens: state.office.roomScreens }
+        : { glassWalls: 0, roomScreens: 0 },
       ui: {
         hintStrip: dom.hintStrip ? dom.hintStrip.textContent.replace(/\s+/g, ' ').trim() : '',
         floorBadge: dom.floorBadge ? dom.floorBadge.textContent : '',
@@ -1613,6 +2120,45 @@ window.__office = {
     closeDoors() { return state.tower ? state.tower.lift.closeDoors() : false; },
     nextFloor() { return state.tower ? state.tower.lift.nextFloor() : false; },
     snap(level) { return window.__office.debugFloor(level); }
+  },
+  meeting: {
+    buttons() { return MEETING_BUTTONS.map((b) => ({ key: b.key, label: b.label, color: b.color })); },
+    info() { return meetingInfo(); },
+    targets() {
+      const list = state.tower?.meeting ? state.tower.meeting.getTargets(MEETING_ROOM.floor) : [];
+      return list.map((t) => ({ key: t.key, label: t.label, point: [t.point.x, t.point.y, t.point.z] }));
+    },
+    press(key) { return pressMeetingButton(key); }
+  },
+  armory: {
+    mounts() { return state.tower?.armory ? state.tower.armory.mounts() : []; },
+    targets() {
+      const list = state.tower?.armory ? state.tower.armory.getTargets(ARMORY_ROOM.floor) : [];
+      return list.map((t) => ({ type: t.type, label: t.label, point: [t.point.x, t.point.y, t.point.z] }));
+    },
+    take(type) { return pickUpWeapon(type); }
+  },
+  signs() {
+    return CORRIDOR_SIGNS.map((s) => ({ key: s.key, arrow: s.arrow, title: s.title, sub: s.sub }));
+  },
+  launcher: {
+    info() { return launcherInfo(); },
+    targets() {
+      const list = state.tower?.launcher ? state.tower.launcher.getTargets(LAUNCHER.floor) : [];
+      return list.map((t) => ({ key: t.key, label: t.label, point: [t.point.x, t.point.y, t.point.z] }));
+    },
+    press() { return pressLauncher(); }
+  },
+  shop: {
+    info() { return shopInfo(); },
+    games() { return SHOP_GAMES.map((g) => ({ id: g.id, name: g.name, price: g.price, tagline: g.tagline, cover: g.art })); },
+    targets() {
+      const list = state.tower?.shop ? state.tower.shop.getTargets(GAME_SHOP.floor) : [];
+      return list.map((t) => ({ id: t.id, name: t.name, price: t.price, cover: t.cover, point: [t.point.x, t.point.y, t.point.z] }));
+    },
+    take(id) { return pickUpBox(id); },
+    putBack() { return putBackBox(false); },
+    closeLook() { return putBackBox(false); }
   },
   phones: {
     ring(index = 0, seed = null) { return state.phones ? state.phones.ring(index, seed) : null; },
@@ -1649,6 +2195,7 @@ function boot() {
   updateFloorBadge();
   applyOffice(demoOffice(), 'demo');
   selectTool('whip', false);
+  refreshHotbar();
   updateOverlayNote();
 
   let last = performance.now();
