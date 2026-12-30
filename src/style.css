@@ -372,6 +372,46 @@ kbd {
   border: 2px solid var(--ink);
   border-radius: 4px;
 }
+.icon-bat::before {
+  content: "";
+  position: absolute;
+  left: 17px;
+  top: 1px;
+  width: 11px;
+  height: 27px;
+  background: linear-gradient(to top, #3d3550 0 34%, #ffd447 34% 43%, #d9a566 43% 100%);
+  border: 2px solid var(--ink);
+  border-radius: 5px 8px 4px 4px;
+  transform: rotate(34deg);
+  transform-origin: 50% 90%;
+}
+.icon-gun::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 8px;
+  width: 30px;
+  height: 11px;
+  background: #3d4a66;
+  border: 2px solid var(--ink);
+  border-radius: 4px 3px 3px 4px;
+  box-shadow: 6px 2px 0 -1px #ff8a3d;
+}
+.icon-gun::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 17px;
+  width: 10px;
+  height: 12px;
+  background: #7b4a2a;
+  border: 2px solid var(--ink);
+  border-radius: 2px 3px 4px 3px;
+  transform: rotate(-18deg) skewX(-6deg);
+}
+
+#hotbar.many { gap: 6px; }
+#hotbar.many .slot { width: 84px; }
 
 .fps {
   position: absolute;
@@ -760,6 +800,10 @@ body.touch #game canvas { touch-action: none; }
   #hintStrip { display: none; }
   .slot { width: 76px; height: 72px; font-size: 10px; }
   .slot-icon { transform: scale(0.86); }
+  #hotbar.many { gap: 4px; padding: 5px; }
+  #hotbar.many .slot { width: 55px; height: 70px; padding: 8px 2px 6px; font-size: 9px; }
+  #hotbar.many .slot-key { width: 16px; height: 16px; font-size: 9px; left: 4px; top: 4px; }
+  #hotbar.many .slot-icon { transform: scale(0.76); }
   .fps { display: none; }
   .toast { bottom: 104px; }
   #brand .brand-kicker { display: none; }

@@ -57,6 +57,34 @@ export const TOOLS = {
     sfx: 'stamp',
     colors: ['#ef4455', '#ffd447', '#fff6df', '#ff8a3d'],
     shake: 0.028
+  },
+  bat: {
+    key: 'bat',
+    label: 'Baseball bat',
+    weapon: true,
+    range: 3.1,
+    cone: Math.cos(deg(15)),
+    power: 1.25,
+    cooldown: 0.55,
+    anim: 0.46,
+    hitWord: 'BONK!',
+    sfx: 'bat',
+    colors: ['#fff6df', '#ffd447', '#ff8a3d', '#fffaf0'],
+    shake: 0.04
+  },
+  gun: {
+    key: 'gun',
+    label: 'Gun',
+    weapon: true,
+    range: 11.0,
+    cone: Math.cos(deg(6)),
+    power: 1.15,
+    cooldown: 0.6,
+    anim: 0.34,
+    hitWord: 'BANG!',
+    sfx: 'gun',
+    colors: ['#fff3c4', '#ffd447', '#ff8a3d', '#fffaf0'],
+    shake: 0.045
   }
 };
 
@@ -149,6 +177,36 @@ export class ToolView {
       this.root.add(g);
     }
 
+    // ---------- Baseball bat (from the armory) ----------
+    {
+      const g = new THREE.Group();
+      g.position.set(0.4, -0.37, -0.58);
+      g.rotation.set(0.15, 0.1, -0.72);
+      g.scale.setScalar(0.86);
+      add(g, new THREE.CylinderGeometry(0.045, 0.036, 0.42, 10), flat('#3d3550'), 0, -0.36, 0);
+      add(g, new THREE.SphereGeometry(0.06, 10, 8), flat('#2a2e42'), 0, -0.59, 0);
+      add(g, new THREE.CylinderGeometry(0.04, 0.046, 0.09, 10), flat('#ffd447'), 0, -0.12, 0);
+      add(g, new THREE.CylinderGeometry(0.076, 0.042, 0.78, 12), flat('#d9a566'), 0, 0.32, 0);
+      add(g, new THREE.SphereGeometry(0.076, 12, 10), flat('#c98d52'), 0, 0.72, 0);
+      this.groups.bat = { g, base: g.position.clone(), baseRot: g.rotation.clone() };
+      this.root.add(g);
+    }
+
+    // ---------- Cartoon gun (from the armory) ----------
+    {
+      const g = new THREE.Group();
+      g.position.set(0.34, -0.3, -0.56);
+      g.rotation.set(0.02, -0.08, 0.02);
+      add(g, new RoundedBoxGeometry(0.15, 0.17, 0.38, 2, 0.04), flat('#2a2e4a'), 0, 0.02, -0.06);
+      add(g, new THREE.CylinderGeometry(0.05, 0.055, 0.3, 10), flat('#3d4a66'), 0, 0.07, -0.34, Math.PI / 2, 0, 0);
+      add(g, new THREE.CylinderGeometry(0.062, 0.062, 0.06, 10), flat('#ff8a3d'), 0, 0.07, -0.5, Math.PI / 2, 0, 0);
+      add(g, new RoundedBoxGeometry(0.12, 0.3, 0.14, 2, 0.04), flat('#7b4a2a'), 0, -0.18, 0.06, 0.24, 0, 0);
+      add(g, new THREE.TorusGeometry(0.06, 0.018, 6, 12, Math.PI), flat('#5a6782'), 0, -0.05, -0.02, 0, Math.PI / 2, 0);
+      add(g, new THREE.BoxGeometry(0.05, 0.06, 0.06), flat('#ffd447'), 0, 0.12, 0.1);
+      this.groups.gun = { g, base: g.position.clone(), baseRot: g.rotation.clone() };
+      this.root.add(g);
+    }
+
     this.select('whip');
   }
 
@@ -203,6 +261,16 @@ export class ToolView {
       g.rotation.x += -0.62 * s;
       g.position.y += -0.13 * s;
       g.position.z += -0.1 * s;
+    } else if (this.current === 'bat') {
+      g.rotation.x += -1.15 * s;
+      g.rotation.z += -0.55 * s;
+      g.position.z += -0.14 * s;
+      g.position.x += -0.04 * s;
+      g.position.y += 0.04 * s;
+    } else if (this.current === 'gun') {
+      g.rotation.x += 0.42 * sFast;
+      g.position.z += 0.09 * sFast;
+      g.position.y += 0.025 * sFast;
     }
   }
 

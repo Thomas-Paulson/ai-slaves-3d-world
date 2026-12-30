@@ -4,7 +4,7 @@ A funny first-person 3D office for your real AI chats. You are Thomas. Every AI 
 
 The live Freebuff chat state comes from a file in the repo (`live/freebuff.json`). The game reads it straight from the site, so your real Freebuff chats show on the public site **with your PC off**. Fake "demo" workers are shown only when that file and the local bridge both have nothing, and the screen says **DEMO OFFICE** when that happens.
 
-The building has three floors: **Operations** (cubicle hall and Boss Buffy), **Lobby & Reception**, and **Break Room & Print**. A lift connects them. Desk phones ring, 18 golden eggs are hidden around the floors, and there are four harmless tools: whip, newspaper, spray and stamp.
+The building has three floors: **Operations** (cubicle hall and Boss Buffy), **Lobby & Reception**, and **Break Room & Print**. A lift connects them. The Lobby has a **Meeting Room** with five buttons that post a preset message to a worker's chat, and the Break Room floor has an **Armory** with a baseball bat and a cartoon gun you can take off the wall. Desk phones ring, 18 golden eggs are hidden around the floors, and there are four harmless starter tools: whip, newspaper, spray and stamp.
 
 ## Start here (Windows PC)
 
@@ -35,6 +35,19 @@ Walk up to a desk and press `E`. The desk panel opens. Type a short note and pre
 
 A note is delivered only when that exact chat is open and its message box is empty. The userscript never overwrites a draft. While a note waits, a small **OFFICE NOTE WAITING** badge shows in the bottom-right corner of the AI page. Demo notes go nowhere.
 
+### Meeting room (Lobby, floor 2)
+
+The Meeting Room is the glass-walled room on the left side of the Lobby floor. A long table holds five chunky buttons on its front console: **Progress**, **Blockers**, **Code review**, **Challenge** and **Praise**. Aim at one and press `E` (or `ACT` on touch). The button presses down and posts its label as a note to a worker's chat through the same bridge route as the desk note box (`/note`). The big screen on the back wall shows who will get the message and the last message sent.
+
+The message goes to the worker whose desk you opened or poked last. If you have not picked a worker yet, the room picks the worker nearest to it. In the demo office and in the read-only Freebuff live feed, a button press explains that messages need the bridge and the userscript, just like the note box.
+
+### Armory (Break Room floor, floor 3)
+
+The Armory is the glass-walled room on the right side of the Break Room & Print floor, between the cubicles and the lift. A wooden rack on the back wall holds a **baseball bat** on the left and a **gun** (with an orange tip) on the right. Aim at one and press `E` (or `ACT`) to take it. The item leaves the rack, its hotbar slot (`5` Bat, `6` Gun) appears and it becomes the tool in your hand. The rack shows a `TAKEN` card for each item you remove.
+
+- **Baseball bat**: a short, heavy swing. If you hit a worker with it, the worker says **"Ow! I'm calling human resources!"** and a moment later adds **"Buddy, I am HR."**
+- **Gun**: a long-range cartoon shot with a muzzle flash and a loud bang. A hit knocks the worker over and gets a shout, like the other tools.
+
 ## Controls
 
 | Input | Action |
@@ -42,10 +55,11 @@ A note is delivered only when that exact chat is open and its message box is emp
 | `W A S D` / arrow keys | Walk |
 | Mouse (click to capture) | Look around; `Esc` frees the mouse |
 | Click | Use the tool in your hand |
-| `E` | Interact: lift, phones, eggs, desks, workers, Buffy |
+| `E` | Interact: lift, phones, eggs, desks, workers, Buffy, meeting buttons, armory rack |
 | `E` at a monitor | Open that worker's latest report: picture, file name, date and status |
 | `A` `D` at a monitor | Switch between the reports (or use the Previous / Next buttons) |
 | `1` `2` `3` `4` or mouse wheel | Whip, newspaper, spray bottle, rubber stamp |
+| `5` `6` or mouse wheel | Baseball bat and gun, after you take them from the Armory |
 | `Esc` | Pause and free the mouse |
 
 On a phone or touch screen: use the left stick to walk, drag on the picture to look, and tap `USE` or `ACT`. Touch buttons show only on touch devices. If the browser blocks mouse capture, the start card offers **PLAY WITHOUT MOUSE CAPTURE**.
@@ -138,7 +152,7 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **281 items**, including:
+`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **315 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
 - the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
@@ -151,6 +165,8 @@ npm test
 - the demo office with the bridge off, and the fallback after the bridge stops;
 - sample `/ingest` posts for Freebuff, Claude and ChatGPT, then real worker titles and statuses (working, waiting, done, failed, idle) in the 3D office instead of demo names;
 - the status page and `/health` showing all three sites connected;
+- the Meeting Room's five buttons (Progress, Blockers, Code review, Challenge, Praise) each posting their label to the selected worker's chat through `/notes`, and the same buttons explaining they are read-only in the live feed;
+- the Armory's bat and gun coming off the wall with `E`, the bat hit making the worker say "Ow! I'm calling human resources!" and then "Buddy, I am HR." in order, and a gun hit getting a reaction line;
 - a note typed at a desk reaching `/notes` for the right chat, and `/note-result` marking it failed then sent;
 - the userscript parsing and starting without errors, with one `ADAPTERS` object at the top;
 - the game checks: tools, ragdolls, lift, phones, golden eggs, touch controls at phone sizes.
@@ -167,8 +183,8 @@ The first time, run `npx playwright install chromium` if the browser is missing.
 | `live/freebuff.json` | Live Freebuff chat state, refreshed by Buffy on every wake. The game reads it from the site. |
 | `src/bridge.js` | Game side: reads the live feed every 30 seconds, polls the bridge `/state` every second, posts `/note`, holds the demo office. |
 | `src/reports.js` | Worker names and jobs for the desk signs, report data from each chat, the report picture and report date/status helpers. |
-| `src/main.js` | Game loop, input, tools, desk panel, badge. |
+| `src/main.js` | Game loop, input, tools, desk panel, meeting buttons, armory pickups, badge. |
 | `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, desk signs, departments. `world.js` places each department in a glass-walled room with a big wall screen (`ROOM_DEFS`, `computeLayout`); workers and desks work on every floor. |
-| `src/tower.js`, `src/phones.js`, `src/eggs.js`, `src/lighting.js`, `src/audio.js`, `src/chatter.js`, `src/tools.js` | The other floors, lift, phones, eggs, lighting, sound, chatter and tools. |
+| `src/tower.js`, `src/phones.js`, `src/eggs.js`, `src/lighting.js`, `src/audio.js`, `src/chatter.js`, `src/tools.js` | The other floors, lift, phones, eggs, lighting, sound, chatter and tools. `tower.js` also builds the Meeting Room (`MEETING_BUTTONS`, five labelled buttons and a live screen) and the Armory (bat and gun wall mounts). |
 | `userscript/buffy-office-bridge.user.js` | Tampermonkey script for Freebuff, Claude and ChatGPT. `ADAPTERS` at the top holds the selectors. |
 | `test/ragecheck.mjs` | Headless check (`npm test`). |

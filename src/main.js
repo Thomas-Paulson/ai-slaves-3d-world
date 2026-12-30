@@ -8,7 +8,7 @@ import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
 import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS } from './bridge.js';
 import { createLightingRig } from './lighting.js';
-import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT } from './tower.js';
+import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM } from './tower.js';
 import { EggSystem } from './eggs.js';
 import { PhoneSystem } from './phones.js';
 import { ChatterPack } from './chatter.js';
@@ -105,6 +105,13 @@ const state = {
   badgeMode: 'demo',
   pendingCount: 0,
   selectedTool: 'whip',
+  weapons: { bat: false, gun: false },
+  meetingTargetId: '',
+  meetingLast: null,
+  meetingPressSeq: 0,
+  meetingScreenSig: '',
+  pendingSpeech: [],
+  speechLog: [],
   panelOpen: false,
   panelSpot: null,
   panelWorker: null,
@@ -177,6 +184,15 @@ const STAMP_WORDS = {
   PROMOTED: ['PROMOTED?! I KNEW IT!', 'A PROMOTION! FINALLY!', 'DOES IT COME WITH A RAISE?', 'I AM MOVING UP IN THE WORLD!'],
   FIRED: ['FIRED?! ON A TUESDAY?!', 'I NEED A UNION!', 'NOT AGAIN!', 'I BLAME THE WHIP!']
 };
+const BAT_LINE_ONE = "Ow! I'm calling human resources!";
+const BAT_LINE_TWO = 'Buddy, I am HR.';
+const GUN_LINES = [
+  'IS THAT A TOY? THAT IS NOT A TOY!',
+  'OW! I AM CALLING SECURITY!',
+  'I WAS COMPILING!',
+  'PUT THAT CANNON AWAY!',
+  'WHO BRINGS A GUN TO A STANDUP?'
+];
 const BUFFY_LINES = ['Keep herding, Thomas.', 'I see everything from up here.', 'Less whipping, more typing.', 'Have you tried turning them off and on again?', 'I am not angry. I am just disappointed.', 'This office runs on coffee and fear. Mostly coffee.'];
 const BUFFY_HIT_LINES = ['Nice try, Thomas.', 'I sign your pay, remember?', 'Do not make me come down there.', 'Cute. Now get back to work.', 'I have a big desk and a long memory.'];
 const TANNOY_LINES = [
@@ -344,6 +360,8 @@ function addBubble(anchor, text, kind = '') {
   el.textContent = text;
   dom.bubbles.appendChild(el);
   bubbles.push({ el, anchor, until: simTime + (kind === 'zzz' ? 3.0 : 3.2) });
+  state.speechLog.push({ text, workerId: anchor.id || null, at: Number(simTime.toFixed(2)) });
+  if (state.speechLog.length > 60) state.speechLog.shift();
 }
 
 function removeBubbleAt(i) {
@@ -695,6 +713,12 @@ function pickAim({ range, coneCos, kinds }) {
   if (kinds.includes('egg') && state.eggs) {
     for (const t of state.eggs.getTargets(state.floor)) consider('egg', t.egg, t.point, 0.012);
   }
+  if (kinds.includes('meeting') && state.tower?.meeting) {
+    for (const t of state.tower.meeting.getTargets(state.floor)) consider('meeting', t, t.point, 0.004);
+  }
+  if (kinds.includes('armory') && state.tower?.armory) {
+    for (const t of state.tower.armory.getTargets(state.floor)) consider('armory', t, t.point, 0.004);
+  }
   return best;
 }
 
@@ -708,7 +732,7 @@ function updateAimUi() {
   const lift = state.tower?.lift;
   const liftPrompt = lift ? lift.getPrompt(player.x, player.z) : null;
   const toolTarget = pickAim({ range: def.range, coneCos: def.cone, kinds: ['worker', 'prop', 'buffy'] });
-  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg'] });
+  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg', 'meeting', 'armory'] });
   dom.crosshair.classList.toggle('hot', Boolean(toolTarget || target || liftPrompt));
   if (liftPrompt) {
     setPrompt('E', liftPrompt, true);
@@ -739,6 +763,10 @@ function updateAimUi() {
     else setPrompt(null, `${p.label} is idle. It rings now and then.`);
   } else if (target.kind === 'egg') {
     setPrompt('E', `Collect golden egg (${state.eggs.foundCount + 1}/${state.eggs.count})`, true);
+  } else if (target.kind === 'meeting') {
+    setPrompt('E', `Press: ${target.obj.label}`, true);
+  } else if (target.kind === 'armory') {
+    setPrompt('E', `Take ${target.obj.label.toLowerCase()}`, true);
   } else {
     setPrompt('E', 'Talk to Buffy');
   }
@@ -747,6 +775,8 @@ function updateAimUi() {
 // ---------- Interaction ----------
 function wakeWorker(worker) {
   if (!worker) return false;
+  state.meetingTargetId = worker.id;
+  state.meetingScreenSig = '';
   if (!worker.isSleepy()) {
     pokeWorker(worker);
     if (state.panelOpen && state.panelWorker === worker) {
@@ -770,6 +800,8 @@ function wakeWorker(worker) {
 
 function pokeWorker(worker) {
   if (!worker || worker.state === 'ragdoll') return false;
+  state.meetingTargetId = worker.id;
+  state.meetingScreenSig = '';
   worker.poke();
   sfx.poke();
   addBubble(worker, ChatterPack.pick('poke', `${worker.id}-${worker.hitCount || 0}-${simTime.toFixed(2)}`), '');
@@ -792,7 +824,7 @@ function interact() {
   if (!isPlaying()) return;
   const lift = state.tower?.lift;
   if (lift && lift.tryInteract(player.x, player.z)) return;
-  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg'] });
+  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg', 'meeting', 'armory'] });
   if (!target) return;
   if (target.kind === 'worker') {
     const w = target.obj;
@@ -828,6 +860,10 @@ function interact() {
     pops.spawn(`EGG ${res.found}/${res.total}`, TMP_B.set(target.point.x, target.point.y + 0.5, target.point.z), { bg: '#ffc83d', color: '#4a2b00', size: 1.05, life: 1.5 });
     toast(`Golden egg ${res.found}/${res.total}! ${res.joke}`, 'good', 3400);
     updateFloorBadge();
+  } else if (target.kind === 'meeting') {
+    pressMeetingButton(target.obj.key);
+  } else if (target.kind === 'armory') {
+    pickUpWeapon(target.obj.type);
   }
 }
 
@@ -959,6 +995,8 @@ function openPanel(worker) {
   state.panelOpen = true;
   state.panelSpot = worker.spot;
   state.panelWorker = worker;
+  state.meetingTargetId = worker.id;
+  state.meetingScreenSig = '';
   keys.clear();
   player.dragging = false;
   resetTouchInput();
@@ -1041,9 +1079,121 @@ async function handleSendNote() {
   }
 }
 
+// ---------- Meeting room and armory ----------
+function meetingTargetWorker() {
+  const chosen = state.meetingTargetId ? state.workerById.get(state.meetingTargetId) : null;
+  if (chosen && chosen.spot) return chosen;
+  const room = state.tower?.meeting?.room || MEETING_ROOM;
+  const onFloor = state.workers.filter((w) => w.spot && (w.spot.floor || 0) === room.floor);
+  const list = onFloor.length ? onFloor : state.workers.filter((w) => w.spot);
+  let best = null;
+  let bestD = Infinity;
+  for (const w of list) {
+    const dx = (w.spot.seatX ?? w.spot.x ?? 0) - room.cx;
+    const dz = (w.spot.seatZ ?? w.spot.deskZ ?? 0) - room.cz;
+    const penalty = (w.spot.floor || 0) === room.floor ? 0 : 10000;
+    const d = dx * dx + dz * dz + penalty;
+    if (d < bestD) { bestD = d; best = w; }
+  }
+  return best;
+}
+
+function meetingInfo() {
+  const w = meetingTargetWorker();
+  return {
+    floor: MEETING_ROOM.floor,
+    target: w ? { id: w.id, chatId: w.chatId, title: w.title, name: w.workerName || '', job: w.job || '' } : null,
+    last: state.meetingLast,
+    buttons: MEETING_BUTTONS.map((b) => b.label)
+  };
+}
+
+function syncMeetingScreen() {
+  const meeting = state.tower?.meeting;
+  if (!meeting) return;
+  const w = meetingTargetWorker();
+  const last = state.meetingLast;
+  const sig = `${w ? `${w.id}|${w.workerName || w.title}|${w.job || ''}` : '-'}|${last ? `${last.text}|${last.worker || ''}` : ''}`;
+  if (sig === state.meetingScreenSig) return;
+  state.meetingScreenSig = sig;
+  meeting.setScreen({
+    targetName: w ? (w.workerName || w.title) : '',
+    targetJob: w ? (w.job || 'AI Worker') : '',
+    lastMessage: last ? last.text : '',
+    lastWorker: last ? last.worker : ''
+  });
+}
+
+async function pressMeetingButton(key) {
+  const btn = MEETING_BUTTONS.find((b) => b.key === key);
+  const meeting = state.tower?.meeting;
+  if (!btn || !meeting) return { ok: false, error: 'No such meeting button.' };
+  meeting.press(key);
+  if (state.startedOnce) sfx.click();
+  const worker = meetingTargetWorker();
+  if (!worker) {
+    const error = 'No worker to message yet. Open a desk first.';
+    toast(error, 'bad', 3200);
+    sfx.error();
+    return { ok: false, error };
+  }
+  if (state.badgeMode === 'demo' || state.badgeMode === 'demo-wait') {
+    const error = 'Demo office: meeting messages do not go anywhere. Start the bridge and the userscript for real chats.';
+    toast(error, 'bad', 4200);
+    sfx.error();
+    return { ok: false, reason: 'demo', error, chatId: worker.chatId, text: btn.label };
+  }
+  if (state.badgeMode === 'feed') {
+    const error = 'The Freebuff live feed is read-only. Meeting messages need this PC bridge and the userscript.';
+    toast(error, 'bad', 4200);
+    sfx.error();
+    return { ok: false, reason: 'feed', error, chatId: worker.chatId, text: btn.label };
+  }
+  // Only the most recent button press may update the screen, even if replies arrive out of order.
+  const seq = ++state.meetingPressSeq;
+  const res = await sendNote({ chatId: worker.chatId, text: btn.label });
+  const name = worker.workerName || shortTitle(worker.title, 36);
+  if (res.ok) {
+    if (seq === state.meetingPressSeq) {
+      state.meetingLast = { key: btn.key, text: btn.label, workerId: worker.id, worker: name, at: Date.now() };
+      state.meetingScreenSig = '';
+      syncMeetingScreen();
+    }
+    sfx.send();
+    toast(res.duplicate ? `"${btn.label}" is already waiting for ${name}.` : `"${btn.label}" posted to ${name}'s chat.`, 'good', 3600);
+    return { ok: true, duplicate: Boolean(res.duplicate), chatId: worker.chatId, text: btn.label, workerId: worker.id };
+  }
+  sfx.error();
+  const error = res.error || 'Could not queue the meeting message.';
+  toast(error, 'bad', 3800);
+  return { ok: false, error, chatId: worker.chatId, text: btn.label, workerId: worker.id };
+}
+
+function pickUpWeapon(type) {
+  const armory = state.tower?.armory;
+  const def = TOOLS[type];
+  if (!armory || !def || !def.weapon) return { ok: false, error: 'Unknown weapon.' };
+  if (!armory.take(type)) return { ok: false, error: 'That weapon is already taken.' };
+  state.weapons[type] = true;
+  refreshHotbar();
+  selectTool(type, false);
+  sfx.send();
+  toast(`Picked up the ${def.label.toLowerCase()}.`, 'good', 2600);
+  return { ok: true, tool: type, selectedTool: state.selectedTool };
+}
+
 // ---------- Tools ----------
+function refreshHotbar() {
+  if (dom.hotbar) dom.hotbar.classList.toggle('many', Boolean(state.weapons?.bat || state.weapons?.gun));
+  for (const s of slots) {
+    const def = TOOLS[s.dataset.tool];
+    if (def && def.weapon) s.classList.toggle('hidden', !state.weapons[def.key]);
+  }
+}
+
 function selectTool(key, withSound = true) {
   if (!TOOLS[key]) return;
+  if (TOOLS[key].weapon && !state.weapons[key]) return;
   state.selectedTool = key;
   toolView.select(key);
   for (const s of slots) s.classList.toggle('active', s.dataset.tool === key);
@@ -1058,7 +1208,18 @@ function applyHitToWorker(worker, def, dir) {
 
   let quip = null;
   let quipKind = '';
-  if (def.key === 'stamp') {
+  if (def.key === 'bat') {
+    // The worker calls HR, then HR answers.
+    quip = BAT_LINE_ONE;
+    quipKind = 'angry';
+    hitMarker(def.hitWord);
+    state.pendingSpeech = state.pendingSpeech.filter((p) => p.worker !== worker);
+    state.pendingSpeech.push({ worker, text: BAT_LINE_TWO, kind: 'angry', at: simTime + 1.5 });
+  } else if (def.key === 'gun') {
+    quip = GUN_LINES[(worker.hitCount || 0) % GUN_LINES.length];
+    quipKind = 'angry';
+    hitMarker(def.hitWord);
+  } else if (def.key === 'stamp') {
     const word = Math.random() < 0.5 ? 'FIRED' : 'PROMOTED';
     worker.stampWord = word;
     worker.stampLeft = 14;
@@ -1120,6 +1281,10 @@ function useTool() {
 
   const target = pickAim({ range: def.range, coneCos: def.cone, kinds: ['worker', 'prop', 'buffy'] });
   camera.getWorldDirection(TMP_FWD);
+  if (def.key === 'gun') {
+    toolView.getMuzzleWorld(TMP_A);
+    particles.burst(TMP_A, def.colors, 12, { speed: 2.4, up: 0.5, life: 0.3, gravity: 2 });
+  }
   if (!target) {
     if (def.key === 'whip') {
       TMP_A.copy(camera.position).addScaledVector(TMP_FWD, 2.2);
@@ -1189,6 +1354,16 @@ function updateCamera() {
 
 function stepSim(dt) {
   simTime += dt;
+  // Queued speech lines (for example the second half of the bat/HR joke).
+  if (state.pendingSpeech.length) {
+    const due = state.pendingSpeech.filter((p) => p.at <= simTime);
+    if (due.length) {
+      state.pendingSpeech = state.pendingSpeech.filter((p) => p.at > simTime);
+      for (const p of due) {
+        if (p.worker && state.workerById.get(p.worker.id) === p.worker) addBubble(p.worker, p.text, p.kind || '');
+      }
+    }
+  }
   updatePlayer(dt);
   physics.step(1 / 60, dt, 4);
   for (const w of state.workers) w.update(dt, simTime);
@@ -1250,6 +1425,7 @@ function stepSim(dt) {
 
   updateCamera();
   sfx.setListener(camera.position.x, camera.position.y, camera.position.z, player.yaw);
+  syncMeetingScreen();
   updateBubbles();
   updateAimUi();
 }
@@ -1413,6 +1589,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Digit2') { selectTool('newspaper'); return; }
   if (e.code === 'Digit3') { selectTool('spray'); return; }
   if (e.code === 'Digit4') { selectTool('stamp'); return; }
+  if (e.code === 'Digit5') { selectTool('bat'); return; }
+  if (e.code === 'Digit6') { selectTool('gun'); return; }
   if (e.code === 'KeyE') { e.preventDefault(); interact(); return; }
   if (e.code === 'KeyF' && state.fallback) { e.preventDefault(); useTool(); return; }
   if (e.code === 'KeyR') { e.preventDefault(); tidyUp(); return; }
@@ -1476,7 +1654,7 @@ renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 window.addEventListener('wheel', (e) => {
   if (!isPlaying()) return;
   e.preventDefault();
-  const order = Object.keys(TOOLS);
+  const order = Object.keys(TOOLS).filter((k) => !TOOLS[k].weapon || state.weapons[k]);
   const idx = order.indexOf(state.selectedTool);
   const next = (idx + (e.deltaY > 0 ? 1 : -1) + order.length) % order.length;
   selectTool(order[next]);
@@ -1596,6 +1774,10 @@ window.__office = {
       workers: state.workers.length,
       workerList: state.workers.map((w) => ({ id: w.id, title: w.title, name: w.workerName || '', job: w.job || '', status: w.status, state: w.state, mood: w.effectiveMood(), floor: w.spot.floor || 0 })),
       selectedTool: state.selectedTool,
+      weapons: { ...state.weapons },
+      meeting: meetingInfo(),
+      bubbles: bubbles.map((b) => b.el.textContent),
+      speechLog: state.speechLog.slice(-30),
       floor: state.floor,
       floorShort: FLOOR_SHORT[state.floor],
       floorName: FLOOR_NAMES[state.floor],
@@ -1770,6 +1952,23 @@ window.__office = {
     nextFloor() { return state.tower ? state.tower.lift.nextFloor() : false; },
     snap(level) { return window.__office.debugFloor(level); }
   },
+  meeting: {
+    buttons() { return MEETING_BUTTONS.map((b) => ({ key: b.key, label: b.label, color: b.color })); },
+    info() { return meetingInfo(); },
+    targets() {
+      const list = state.tower?.meeting ? state.tower.meeting.getTargets(MEETING_ROOM.floor) : [];
+      return list.map((t) => ({ key: t.key, label: t.label, point: [t.point.x, t.point.y, t.point.z] }));
+    },
+    press(key) { return pressMeetingButton(key); }
+  },
+  armory: {
+    mounts() { return state.tower?.armory ? state.tower.armory.mounts() : []; },
+    targets() {
+      const list = state.tower?.armory ? state.tower.armory.getTargets(ARMORY_ROOM.floor) : [];
+      return list.map((t) => ({ type: t.type, label: t.label, point: [t.point.x, t.point.y, t.point.z] }));
+    },
+    take(type) { return pickUpWeapon(type); }
+  },
   phones: {
     ring(index = 0, seed = null) { return state.phones ? state.phones.ring(index, seed) : null; },
     answer(index = 0) { return state.phones ? state.phones.answer(index) : null; },
@@ -1805,6 +2004,7 @@ function boot() {
   updateFloorBadge();
   applyOffice(demoOffice(), 'demo');
   selectTool('whip', false);
+  refreshHotbar();
   updateOverlayNote();
 
   let last = performance.now();

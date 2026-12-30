@@ -254,7 +254,7 @@ async function main() {
     check(extraDemo.chatter.categories === 18 && extraDemo.chatter.lines === 108 && extraDemo.chatter.phoneCalls === 7, 'the chatter pack has 18 categories, 108 lines and 7 phone calls', JSON.stringify(extraDemo.chatter));
     check(extraDemo.ui.floorBadge === 'FLOOR 1 · OPERATIONS' && extraDemo.ui.eggBadge === 'EGG 0/18', 'HUD shows the floor and the egg counter', JSON.stringify(extraDemo.ui));
     const hintText = ((await demoPage.locator('#hintStrip').textContent()) || '').replace(/\s+/g, ' ').trim();
-    check(/WASD/.test(hintText) && /Mouse click/.test(hintText) && /\bE\b/.test(hintText) && /1-4/.test(hintText), 'on-screen controls show WASD, mouse look on click, E and 1-4', hintText);
+    check(/WASD/.test(hintText) && /Mouse click/.test(hintText) && /\bE\b/.test(hintText) && /1-6/.test(hintText), 'on-screen controls show WASD, mouse look on click, E and 1-6', hintText);
     check(!/\bR\b/.test(hintText) && !/tidy/i.test(hintText), 'the hint strip has no extra tidy-up control', hintText);
     const overlayControls = ((await demoPage.locator('#controlsList').textContent()) || '').replace(/\s+/g, ' ').trim();
     check(!/Tidy every desk/i.test(overlayControls) && !/R Tidy/i.test(overlayControls), 'the start overlay has no tidy-up control on screen', overlayControls);
@@ -348,6 +348,107 @@ async function main() {
     const reactionBubbles = toolResults.flatMap((r) => r.bubbles || []);
     check(reactionBubbles.some((t) => /YOWCH|WHIP|TYPING|FEELINGS|AWAKE|CONTRACT/.test(t)), 'a whip hit puts a chatter line in a speech bubble', reactionBubbles.join(' | '));
     check(reactionBubbles.some((t) => /READING|WHAP|PAPER CUT|BAD HUMAN|BUFFY|PRINTED/.test(t)), 'a newspaper hit puts a chatter line in a speech bubble', reactionBubbles.join(' | '));
+
+    // ---------- 3b. Armory pickups, the HR joke and the meeting room buttons ----------
+    console.log('\n[3b] Armory pickups, the bat HR joke and the five meeting room buttons');
+    const armoryWall = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugFloor(2);
+      o.debugTeleport(13.6, 16.5, 0, 0);
+      o.step(0.1);
+      return {
+        targets: o.armory.targets(),
+        mounts: o.armory.mounts(),
+        slots: [...document.querySelectorAll('.slot')].map((s) => ({ tool: s.dataset.tool, hidden: s.classList.contains('hidden') }))
+      };
+    });
+    check(armoryWall.targets.map((t) => t.type).sort().join(',') === 'bat,gun', 'the armory on floor 3 has a baseball bat and a gun on the wall', JSON.stringify(armoryWall.targets));
+    check(armoryWall.slots.filter((s) => s.hidden).map((s) => s.tool).sort().join(',') === 'bat,gun', 'the bat and gun hotbar slots stay hidden until pickup', JSON.stringify(armoryWall.slots));
+
+    const batTarget = armoryWall.targets.find((t) => t.type === 'bat');
+    await toolsPage.evaluate((p) => { const o = window.__office; o.debugLookAt(p[0], p[1], p[2]); o.step(0.05); }, batTarget.point);
+    const batPrompt = await toolsPage.locator('#prompt').textContent();
+    check(/Take baseball bat/i.test(batPrompt), 'aiming at the bat on the armory wall shows a take prompt', batPrompt);
+    await toolsPage.keyboard.press('e');
+    const batTaken = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.1);
+      const s = o.getState();
+      return {
+        weapons: s.weapons,
+        tool: s.selectedTool,
+        mounts: o.armory.mounts(),
+        targets: o.armory.targets(),
+        hidden: [...document.querySelectorAll('.slot')].filter((x) => x.classList.contains('hidden')).map((x) => x.dataset.tool),
+        hotbar: document.getElementById('hotbar').className,
+        toast: document.getElementById('toast').textContent
+      };
+    });
+    check(batTaken.weapons.bat === true && batTaken.mounts.find((m) => m.type === 'bat').taken === true && !batTaken.targets.some((t) => t.type === 'bat'), 'pressing E takes the baseball bat off the wall', JSON.stringify(batTaken.mounts));
+    check(batTaken.tool === 'bat' && !batTaken.hidden.includes('bat') && /many/.test(batTaken.hotbar), 'the bat becomes the tool in hand and its hotbar slot appears', JSON.stringify({ tool: batTaken.tool, hidden: batTaken.hidden, hotbar: batTaken.hotbar }));
+
+    const gunTarget = armoryWall.targets.find((t) => t.type === 'gun');
+    await toolsPage.evaluate((p) => { const o = window.__office; o.debugLookAt(p[0], p[1], p[2]); o.step(0.05); }, gunTarget.point);
+    const gunPrompt = await toolsPage.locator('#prompt').textContent();
+    check(/Take gun/i.test(gunPrompt), 'aiming at the gun on the armory wall shows a take prompt', gunPrompt);
+    await toolsPage.keyboard.press('e');
+    const gunTaken = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.1);
+      const s = o.getState();
+      return { weapons: s.weapons, tool: s.selectedTool, targets: o.armory.targets(), mounts: o.armory.mounts() };
+    });
+    check(gunTaken.weapons.gun === true && gunTaken.tool === 'gun' && gunTaken.targets.length === 0 && gunTaken.mounts.every((m) => m.taken), 'pressing E takes the gun and empties the wall rack', JSON.stringify(gunTaken));
+
+    const hrWorker = await toolsPage.evaluate(() => window.__office.spawnWorker({ title: 'HR Test Worker', status: 'working', lastMessage: 'Attending a meeting about meetings.' }));
+    check(hrWorker.ok === true, 'an HR test worker gets a desk', JSON.stringify(hrWorker));
+    const hrTalk = await toolsPage.evaluate((wid) => {
+      const o = window.__office;
+      const gun = o.hitWorker(wid, 'gun');
+      o.step(0.2);
+      const gunBubbles = o.getState().bubbles.slice();
+      o.step(5);
+      const bat = o.hitWorker(wid, 'bat');
+      o.step(0.15);
+      const first = o.getState();
+      o.step(1.6);
+      const second = o.getState();
+      return { gunOk: gun.ok, batOk: bat.ok, gunBubbles, first: first.bubbles.slice(), second: second.bubbles.slice(), log: second.speechLog.slice(-12) };
+    }, hrWorker.id);
+    check(hrTalk.gunOk && hrTalk.batOk, 'the gun and the bat both hit a worker through the tool flow');
+    check(hrTalk.gunBubbles.some((t) => /TOY|SECURITY|COMPILING|CANNON|STANDUP/.test(t)), 'a gun hit makes the worker shout a reaction line', hrTalk.gunBubbles.join(' | '));
+    check(hrTalk.first.includes("Ow! I'm calling human resources!"), 'a bat hit makes the worker say "Ow! I\'m calling human resources!"', JSON.stringify(hrTalk.first));
+    check(!hrTalk.first.includes('Buddy, I am HR.'), 'the HR reply waits until after the first line', JSON.stringify(hrTalk.first));
+    check(hrTalk.second.includes('Buddy, I am HR.'), 'the worker then says "Buddy, I am HR."', JSON.stringify(hrTalk.second));
+    const hrLogOne = hrTalk.log.findIndex((l) => l.text === "Ow! I'm calling human resources!");
+    const hrLogTwo = hrTalk.log.findIndex((l) => l.text === 'Buddy, I am HR.');
+    check(hrLogOne >= 0 && hrLogTwo > hrLogOne, 'the two HR lines are spoken in order, one after the other', JSON.stringify(hrTalk.log));
+
+    // The meeting room on the Lobby floor: five labelled buttons on the table.
+    const meetingRoom = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugFloor(1);
+      o.debugTeleport(-16.8, 20.1, 0, 0);
+      o.step(0.1);
+      return { buttons: o.meeting.buttons(), info: o.meeting.info(), targets: o.meeting.targets() };
+    });
+    check(meetingRoom.info.buttons.join('|') === 'Progress|Blockers|Code review|Challenge|Praise', 'the meeting room has five buttons labelled Progress, Blockers, Code review, Challenge and Praise', meetingRoom.info.buttons.join('|'));
+    check(meetingRoom.targets.map((t) => t.label).join('|') === 'Progress|Blockers|Code review|Challenge|Praise' && meetingRoom.buttons.every((b, i) => b.label === meetingRoom.info.buttons[i]), 'all five labelled buttons sit on the meeting room table', JSON.stringify(meetingRoom.targets.map((t) => t.label)));
+    check(Boolean(meetingRoom.info.target && meetingRoom.info.target.chatId), 'the meeting room picks a worker chat as its message target', JSON.stringify(meetingRoom.info.target));
+
+    await toolsPage.evaluate((p) => { const o = window.__office; o.debugLookAt(p[0], p[1], p[2]); o.step(0.05); }, meetingRoom.targets[0].point);
+    const meetingPrompt = await toolsPage.locator('#prompt').textContent();
+    check(/Press: Progress/.test(meetingPrompt), 'aiming at the Progress button shows a press prompt', meetingPrompt);
+    await toolsPage.keyboard.press('e');
+    const meetingDemoPress = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.15);
+      return { toast: document.getElementById('toast').textContent, last: o.getState().meeting.last };
+    });
+    check(/Demo office: meeting messages do not go anywhere/.test(meetingDemoPress.toast) && meetingDemoPress.last === null, 'in the demo office a meeting button explains that messages do not go anywhere', meetingDemoPress.toast);
+
+    // Back to the Operations floor for the lift checks that follow.
+    await toolsPage.evaluate(() => { const o = window.__office; o.debugFloor(0); o.debugTeleport(23.4, 23.6, 0, 0); o.step(0.1); });
 
     // ---------- 4. The proper building: lift, ringing phones, golden eggs ----------
     console.log('\n[4] Multi-floor office: lift, phones and golden eggs');
@@ -620,6 +721,47 @@ async function main() {
     check(!notesAfterSent.notes.some((n) => n.id === entry.id), 'a delivered note leaves the pending /notes list');
     const healthAfterSent = await (await fetch(`${bridgeUrl}/health`)).json();
     check(healthAfterSent.pendingNotes === 0 && healthAfterSent.notesSent === 1, 'bridge health counts the sent note', JSON.stringify({ pending: healthAfterSent.pendingNotes, sent: healthAfterSent.notesSent }));
+
+    // Meeting room: each of the five buttons posts its label to the target worker's chat, like the note box.
+    await livePage.evaluate(() => {
+      const o = window.__office;
+      // The desk panel from the note check is still open: close it, then play in drag-look mode.
+      const closeBtn = document.getElementById('panelClose');
+      if (closeBtn) closeBtn.click();
+      o.debugFallback();
+      o.debugFloor(1);
+      o.debugTeleport(-16.8, 20.1, 0, 0);
+      o.step(0.1);
+    });
+    const liveMeetingInfo = await livePage.evaluate(() => window.__office.meeting.info());
+    check(liveMeetingInfo.target && liveMeetingInfo.target.chatId === targetChat.id, 'the desk worker last opened is the meeting room message target', JSON.stringify(liveMeetingInfo.target));
+    const liveMeetingTargets = await livePage.evaluate(() => window.__office.meeting.targets());
+    const meetingPosted = [];
+    for (const t of liveMeetingTargets) {
+      await livePage.evaluate((p) => { const o = window.__office; o.debugLookAt(p[0], p[1], p[2]); o.step(0.05); }, t.point);
+      const prompt = await livePage.locator('#prompt').textContent();
+      await livePage.keyboard.press('e');
+      let ok = false;
+      try {
+        await waitFor(async () => {
+          const res = await (await fetch(`${bridgeUrl}/notes?site=freebuff&chatId=${encodeURIComponent(targetChat.id)}`)).json();
+          return (res.notes || []).some((n) => n.text === t.label && n.chatId === targetChat.id);
+        }, `the meeting message "${t.label}" to reach /notes`, 5000);
+        ok = true;
+      } catch { ok = false; }
+      meetingPosted.push({ label: t.label, prompt, ok });
+    }
+    for (const m of meetingPosted) {
+      check(m.ok === true, `the ${m.label} button posts "${m.label}" to the target worker's chat`, JSON.stringify(m));
+      check(m.prompt.includes(m.label), `the ${m.label} button shows its own label in the press prompt`, m.prompt);
+    }
+    const promptLabels = meetingPosted.map((m) => m.prompt.replace(/^E/, '').replace(/^\s*Press:\s*/, '').trim()).join('|');
+    check(promptLabels === 'Progress|Blockers|Code review|Challenge|Praise', 'the five press prompts name all five buttons', promptLabels);
+    const liveMeetingAfter = await livePage.evaluate(() => { window.__office.step(0.2); return { last: window.__office.getState().meeting.last, screen: window.__office.getState().meeting.target }; });
+    check(liveMeetingAfter.last && liveMeetingAfter.last.text === 'Praise' && liveMeetingAfter.last.workerId === liveWorker.id, 'the meeting screen remembers the last message and the worker', JSON.stringify(liveMeetingAfter.last));
+    const meetingNotesAfter = await (await fetch(`${bridgeUrl}/notes?site=freebuff&chatId=${encodeURIComponent(targetChat.id)}`)).json();
+    const meetingTexts = (meetingNotesAfter.notes || []).filter((n) => n.chatId === targetChat.id).map((n) => n.text).sort().join('|');
+    check(meetingTexts === 'Blockers|Challenge|Code review|Praise|Progress', 'all five meeting messages are queued for the same worker chat', meetingTexts);
 
     await stopProcess(bridgeProc);
     bridgeProc = null;
@@ -957,6 +1099,12 @@ async function main() {
     await feedPage.locator('#sendNoteBtn').click();
     const feedNoteFeedback = await feedPage.locator('#noteFeedback').textContent();
     check(/read-only/i.test(feedNoteFeedback), 'the live feed desk says notes are read-only here', feedNoteFeedback);
+    const feedMeeting = await feedPage.evaluate(async () => {
+      const o = window.__office;
+      const res = await o.meeting.press('praise');
+      return { res, toast: document.getElementById('toast').textContent, last: o.getState().meeting.last };
+    });
+    check(feedMeeting.res.ok === false && feedMeeting.res.reason === 'feed' && /read-only/i.test(feedMeeting.toast) && feedMeeting.last === null, 'in the live feed a meeting button also says messages are read-only', JSON.stringify(feedMeeting));
     check(errorsFeed.length === 0, 'live feed page has no uncaught errors', errorsFeed.join(' | '));
     await feedPage.close();
     await feedContext.close();
