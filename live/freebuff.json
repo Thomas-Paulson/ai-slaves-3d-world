@@ -1,12 +1,12 @@
 {
-  "updatedAt": "2026-12-30T10:41:00Z",
+  "updatedAt": "2026-12-30T10:45:00Z",
   "source": "freebuff",
   "note": "Live Freebuff chat state, read by Buffy and written here on every wake.",
   "projects": [
     {
       "name": "AI slaves 3d world",
       "chats": [
-        {"id":"c5dfec8c","title":"AI slave office game","status":"done","updated":"2026-12-30T10:41:07Z"},
+        {"id":"c5dfec8c","title":"AI slave office game","status":"working","updated":"2026-12-30T10:41:38Z"},
         {"id":"7afdd129","title":"Office sound kit: whip, phones, typing, lift","status":"done","updated":"2026-12-30T08:31:34Z"},
         {"id":"08a41452","title":"Worker ragdoll kit: stylised people, hits, get-up","status":"done","updated":"2026-12-30T06:49:13Z"},
         {"id":"f4890bfd","title":"Office building kit: elevator, phones, floors","status":"done","updated":"2026-12-30T06:20:24Z"},
