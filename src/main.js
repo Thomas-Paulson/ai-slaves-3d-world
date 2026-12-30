@@ -1,0 +1,1494 @@
+// AI SLAVES 3D WORLD: game loop, first-person controls, tools, bridge polling and HUD.
+import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
+import { computeLayout, createOffice, floorHeightAt, HALL, DESK_TOP } from './world.js';
+import { PropSystem } from './props.js';
+import { Worker, WORKER_QUIPS } from './worker.js';
+import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
+import { Sfx } from './audio.js';
+import { fetchOffice, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO } from './bridge.js';
+import { createLightingRig } from './lighting.js';
+import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT } from './tower.js';
+import { EggSystem } from './eggs.js';
+import { PhoneSystem } from './phones.js';
+import { ChatterPack } from './chatter.js';
+
+const $ = (id) => document.getElementById(id);
+const dom = {
+  game: $('game'), overlay: $('overlay'), startBtn: $('startBtn'), fallbackBtn: $('fallbackBtn'),
+  overlayNote: $('overlayNote'), errorBox: $('errorBox'), modeBadge: $('modeBadge'), stats: $('stats'),
+  floorBadge: $('floorBadge'), eggBadge: $('eggBadge'), hintStrip: $('hintStrip'),
+  crosshair: $('crosshair'), hitMark: $('hitMark'), prompt: $('prompt'), toast: $('toast'),
+  bubbles: $('bubbles'), fps: $('fps'), hotbar: $('hotbar'), panel: $('panel'), panelClose: $('panelClose'),
+  panelStatus: $('panelStatus'), panelSite: $('panelSite'), panelTitle: $('panelTitle'),
+  panelMessage: $('panelMessage'), noteInput: $('noteInput'), sendNoteBtn: $('sendNoteBtn'),
+  wakeBtn: $('wakeBtn'), noteFeedback: $('noteFeedback'), fatal: $('fatal')
+};
+const slots = [...document.querySelectorAll('.slot')];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+function showError(err) {
+  console.error('[office]', err);
+  const text = err && err.stack ? err.stack : String(err);
+  if (dom.fatal) {
+    dom.fatal.textContent = `The office hit a snag:\n\n${text}\n\nReload the page to try again.`;
+    dom.fatal.classList.remove('hidden');
+  }
+}
+window.addEventListener('error', (event) => {
+  if (!window.__office || !window.__office.ready) showError(event.error || event.message || 'Unknown error');
+});
+window.addEventListener('unhandledrejection', (event) => {
+  if (!window.__office || !window.__office.ready) showError(event.reason || 'Unknown error');
+});
+
+// ---------- Renderer, scene, lights ----------
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+} catch (err) {
+  showError(new Error('WebGL could not start in this browser. Open the game in Chrome, Edge or Firefox with hardware acceleration on.'));
+  throw err;
+}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+dom.game.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+
+const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 180);
+camera.rotation.order = 'YXZ';
+camera.position.set(0, 1.68, 23.6);
+scene.add(camera);
+// Lighting (Job Sim-style rig) is created in boot() before the first render.
+
+// ---------- Physics ----------
+const physics = new CANNON.World({ gravity: new CANNON.Vec3(0, -18, 0) });
+physics.broadphase = new CANNON.SAPBroadphase(physics);
+physics.allowSleep = true;
+physics.solver.iterations = 8;
+physics.defaultContactMaterial.friction = 0.42;
+physics.defaultContactMaterial.restitution = 0.22;
+
+const sfx = new Sfx();
+const toolView = new ToolView(camera);
+const particles = new Particles(scene);
+const pops = new TextPops(scene);
+
+const E_CONE = Math.cos(THREE.MathUtils.degToRad(17));
+const TMP_FWD = new THREE.Vector3();
+const TMP_A = new THREE.Vector3();
+const TMP_B = new THREE.Vector3();
+const TMP_C = new THREE.Vector3();
+
+const state = {
+  projects: [],
+  layout: null,
+  office: null,
+  props: null,
+  workers: [],
+  workerById: new Map(),
+  signature: '',
+  badgeMode: 'demo',
+  pendingCount: 0,
+  selectedTool: 'whip',
+  panelOpen: false,
+  panelSpot: null,
+  panelWorker: null,
+  pointerLocked: false,
+  fallback: false,
+  lockFailed: false,
+  startedOnce: false,
+  apiPaused: false,
+  liveEver: false,
+  lastBridgeError: '',
+  fps: 0,
+  lastStatsAt: 0,
+  floor: 0,
+  tower: null,
+  phones: null,
+  eggs: null,
+  rig: null,
+  frames: 0,
+  nextTalkAt: 7.5,
+  nextTannoyAt: 38,
+  ambientSerial: 0
+};
+
+const player = {
+  x: 0,
+  z: 23.6,
+  floorTarget: 0,
+  floorSmooth: 0,
+  yaw: 0,
+  pitch: -0.07,
+  walkPhase: 0,
+  moveAmount: 0,
+  cooldownUntil: 0,
+  shake: 0,
+  recoil: 0,
+  sprayMist: 0,
+  dragging: false,
+  dragDist: 0
+};
+
+const keys = new Set();
+const bubbles = [];
+let simTime = 0;
+let testCounter = 0;
+let panelOpenAtRebuild = false;
+
+const BADGES = {
+  demo: ['badge-demo', 'DEMO OFFICE', 'No bridge found. This is a clearly marked demo office.'],
+  'demo-wait': ['badge-wait', 'DEMO · WAITING FOR USERSCRIPT', 'The bridge is on, but no chats have reported yet. Demo office shown.'],
+  live: ['badge-live', 'LIVE OFFICE', 'Real chats from your AI sites, through the local bridge.'],
+  lost: ['badge-lost', 'BRIDGE LOST · LAST OFFICE', 'The bridge stopped answering. Showing the last live office.']
+};
+
+const STATUS_NAMES = { working: 'WORKING', waiting: 'WAITING', done: 'DONE', failed: 'FAILED' };
+const QUIPS = {
+  whip: ['YOWCH!', 'NOT THE WHIP!', 'I WAS TYPING!', 'MY FEELINGS!', 'OKAY, OKAY, I AM AWAKE!', 'THAT IS NOT IN MY CONTRACT!'],
+  newspaper: ['HEY! I WAS READING THAT!', 'WHAP? RUDE.', 'PAPER CUT!', 'BAD HUMAN!', 'I WILL TELL BUFFY!', 'I JUST PRINTED THAT!'],
+  spray: ['EEK! COLD MIST!', 'MY SCREEN IS DAMP!', 'WHO SPRAYED ME?!', 'I AM A WORKER, NOT A PLANT!', 'PSSST YOURSELF!'],
+  stamp: ['DOES THIS COME WITH A RAISE?', 'I NEED A UNION!', 'NOT AGAIN!']
+};
+const STAMP_WORDS = {
+  PROMOTED: ['PROMOTED?! I KNEW IT!', 'A PROMOTION! FINALLY!', 'DOES IT COME WITH A RAISE?', 'I AM MOVING UP IN THE WORLD!'],
+  FIRED: ['FIRED?! ON A TUESDAY?!', 'I NEED A UNION!', 'NOT AGAIN!', 'I BLAME THE WHIP!']
+};
+const BUFFY_LINES = ['Keep herding, Thomas.', 'I see everything from up here.', 'Less whipping, more typing.', 'Have you tried turning them off and on again?', 'I am not angry. I am just disappointed.', 'This office runs on coffee and fear. Mostly coffee.'];
+const BUFFY_HIT_LINES = ['Nice try, Thomas.', 'I sign your pay, remember?', 'Do not make me come down there.', 'Cute. Now get back to work.', 'I have a big desk and a long memory.'];
+const TANNOY_LINES = [
+  'Attention, AI Slaves Inc.: the coffee pot is empty. This is not a drill.',
+  'Reminder: the lift is for employees and golden eggs only.',
+  'Buffy wants reports of synergy by lunch. Synergy is not a report.',
+  'Lost and found: one red stapler, three hopes and a lunch labeled "do not eat".',
+  'The printer is low on ink, patience and morale.'
+];
+const WAKE_LINES = ["I'M UP! I'M UP!", 'Okay, okay, I am awake!', 'Who unplugged my nap?', 'I was dreaming of electric sheep!'];
+const buffyAnchor = { getHeadWorld(target) { return state.office ? state.office.buffy.getHeadWorld(target) : target.set(0, 3.4, -23.6); } };
+
+function pick(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+function shortTitle(title, max = 44) {
+  const s = String(title || 'Untitled chat');
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+// ---------- Small HUD helpers ----------
+function toast(text, kind = '', ms = 3200) {
+  if (!dom.toast) return;
+  dom.toast.textContent = text;
+  dom.toast.className = `toast ${kind}`.trim();
+  dom.toast.classList.remove('hidden');
+  dom.toast.classList.remove('pop');
+  void dom.toast.offsetWidth;
+  dom.toast.classList.add('pop');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => dom.toast.classList.add('hidden'), ms);
+}
+
+function hitMarker(text) {
+  if (!dom.hitMark) return;
+  dom.hitMark.textContent = text;
+  dom.hitMark.classList.add('show');
+  clearTimeout(hitMarker.timer);
+  hitMarker.timer = setTimeout(() => dom.hitMark.classList.remove('show'), 260);
+}
+
+function setPrompt(kbd, text, event = false) {
+  const key = `${kbd || ''}|${text}|${event ? 1 : 0}`;
+  if (dom.prompt.dataset.key === key && !dom.prompt.classList.contains('hidden')) return;
+  dom.prompt.dataset.key = key;
+  dom.prompt.replaceChildren();
+  if (kbd) {
+    const k = document.createElement('kbd');
+    k.textContent = kbd;
+    dom.prompt.appendChild(k);
+  }
+  dom.prompt.appendChild(document.createTextNode(text));
+  dom.prompt.classList.toggle('event', event);
+  dom.prompt.classList.remove('hidden');
+}
+
+function hidePrompt() {
+  dom.prompt.classList.add('hidden');
+  dom.prompt.dataset.key = '';
+}
+
+function updateBadge() {
+  const cfg = BADGES[state.badgeMode] || BADGES.demo;
+  dom.modeBadge.className = `badge ${cfg[0]}`;
+  dom.modeBadge.textContent = cfg[1];
+  dom.modeBadge.title = cfg[2];
+}
+
+function updateFloorBadge() {
+  if (dom.floorBadge) dom.floorBadge.textContent = `FLOOR ${FLOOR_SHORT[state.floor]} · ${FLOOR_NAMES[state.floor].toUpperCase()}`;
+  if (dom.eggBadge) dom.eggBadge.textContent = `EGG ${state.eggs ? state.eggs.foundCount : 0}/${state.eggs ? state.eggs.count : 18}`;
+}
+
+function updateOverlayNote() {
+  if (!dom.overlayNote) return;
+  const n = state.workers.length;
+  const d = state.layout ? state.layout.departments.length : 0;
+  let note = '';
+  if (state.lockFailed && !dom.overlay.classList.contains('hidden')) {
+    note = 'Mouse capture was blocked here. Click the button again, or use the no-capture mode below: drag to look, F uses the tool.';
+  } else if (state.badgeMode === 'live') {
+    note = `LIVE OFFICE: ${n} workers in ${d} departments.${state.pendingCount ? ` ${state.pendingCount} ${state.pendingCount === 1 ? 'note is' : 'notes are'} waiting for delivery.` : ''}`;
+  } else if (state.badgeMode === 'demo-wait') {
+    note = 'Bridge is on, but no chats have reported yet. Run the userscript on your AI sites. Demo office is shown for now.';
+  } else if (state.badgeMode === 'lost') {
+    note = 'The bridge stopped answering. Showing the last live office. Start it again with: npm run bridge';
+  } else {
+    note = 'Bridge not found. A demo office is open. For your real chats, start the bridge with: npm run bridge';
+  }
+  dom.overlayNote.textContent = note;
+}
+
+function updateStats() {
+  if (!dom.stats) return;
+  const workers = state.workers;
+  const depts = state.layout ? state.layout.departments.length : 0;
+  if (!workers.length) {
+    dom.stats.textContent = 'No workers at their desks yet.';
+    return;
+  }
+  let typing = 0;
+  let snoozing = 0;
+  let dizzy = 0;
+  let awake = 0;
+  for (const w of workers) {
+    if (w.state === 'ragdoll') dizzy++;
+    else if (w.state === 'returning') awake++;
+    else if (w.effectiveMood() === 'working') typing++;
+    else if (w.isSleepy()) snoozing++;
+    else awake++;
+  }
+  const overflow = state.layout?.overflowTotal || 0;
+  dom.stats.textContent = `${workers.length} workers · ${depts} departments · ${typing} typing · ${snoozing} snoozing${dizzy ? ` · ${dizzy} dizzy` : ''}${overflow ? ` · +${overflow} in the cloud` : ''}`;
+}
+
+function updateFps(dt, frames) {
+  updateFps.frames = (updateFps.frames || 0) + 1;
+  updateFps.time = (updateFps.time || 0) + dt;
+  if (updateFps.time >= 0.5) {
+    state.fps = Math.round(updateFps.frames / updateFps.time);
+    updateFps.frames = 0;
+    updateFps.time = 0;
+    if (dom.fps) dom.fps.textContent = `${state.fps} FPS · ${state.workers.length} desks`;
+  }
+}
+
+// ---------- Speech bubbles ----------
+function addBubble(anchor, text, kind = '') {
+  if (!anchor || !dom.bubbles) return;
+  if (bubbles.length >= 4) removeBubbleAt(0);
+  const el = document.createElement('div');
+  el.className = `speech ${kind}`.trim();
+  el.textContent = text;
+  dom.bubbles.appendChild(el);
+  bubbles.push({ el, anchor, until: simTime + (kind === 'zzz' ? 3.0 : 3.2) });
+}
+
+function removeBubbleAt(i) {
+  const b = bubbles[i];
+  if (!b) return;
+  b.el.remove();
+  bubbles.splice(i, 1);
+}
+
+function clearBubbles() {
+  for (const b of bubbles) b.el.remove();
+  bubbles.length = 0;
+}
+
+function updateBubbles() {
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const b = bubbles[i];
+    if (simTime >= b.until) {
+      removeBubbleAt(i);
+      continue;
+    }
+    b.anchor.getHeadWorld(TMP_A);
+    TMP_A.y += 0.12;
+    TMP_A.project(camera);
+    const visible = TMP_A.z > -1 && TMP_A.z < 1 && Math.abs(TMP_A.x) < 1.2 && Math.abs(TMP_A.y) < 1.25;
+    if (!visible) {
+      b.el.style.display = 'none';
+      continue;
+    }
+    b.el.style.display = 'block';
+    b.el.style.left = `${(TMP_A.x * 0.5 + 0.5) * window.innerWidth}px`;
+    b.el.style.top = `${(-TMP_A.y * 0.5 + 0.5) * window.innerHeight - 8}px`;
+  }
+}
+
+// ---------- Building / rebuilding the office ----------
+function signatureOf(projects) {
+  return (projects || [])
+    .map((p) => [p.id, p.site, p.siteLabel || '', p.name, (p.chats || []).map((c) => `${c.id}:${c.title}`).join(',')].join('|'))
+    .join('||');
+}
+
+function collidesAt(x, z) {
+  const R = 0.36;
+  const lift = state.tower?.lift;
+  if (lift) {
+    if (lift.blocksAt(x, z)) return true;
+    if (state.floor > 0) return state.tower.collidesAt(state.floor, x, z, R);
+  }
+  const obstacles = state.office?.obstacles || [];
+  const extra = state.tower?.floor0Obstacles || [];
+  for (const list of [obstacles, extra]) {
+    for (const o of list) {
+      if (x > o.minX - R && x < o.maxX + R && z > o.minZ - R && z < o.maxZ + R) return true;
+    }
+  }
+  return false;
+}
+
+// Hide everything that belongs to the Operations hall (floor 0) while the player is upstairs.
+function hideOperationsLayer() {
+  if (state.office) state.office.root.visible = false;
+  if (state.props) state.props.root.visible = false;
+  for (const w of state.workers) {
+    w.root.visible = false;
+    for (const m of w.ragdollMeshes) m.visible = false;
+  }
+}
+
+// Show only the layers of the current floor: tower floor, phones, eggs, and (on floor 0) the office.
+function applyFloorVisibility() {
+  const onOps = state.floor === 0;
+  if (state.office) state.office.root.visible = onOps;
+  if (state.props) state.props.root.visible = onOps;
+  for (const w of state.workers) {
+    if (onOps) {
+      w.root.visible = w.state !== 'ragdoll';
+      for (const m of w.ragdollMeshes) m.visible = true;
+    } else {
+      w.root.visible = false;
+      for (const m of w.ragdollMeshes) m.visible = false;
+    }
+  }
+  if (state.tower) state.tower.showFloor(state.floor);
+  if (state.phones) state.phones.setFloor(state.floor);
+  if (state.eggs) state.eggs.setFloor(state.floor);
+}
+
+// Called by the lift when it arrives at a floor.
+function applyFloorChange(level, opts = {}) {
+  const next = clamp(Math.round(Number(level) || 0), 0, FLOOR_COUNT - 1);
+  state.floor = next;
+  if (opts.playerInside) {
+    player.x = LIFT.x;
+    player.z = LIFT.doorZ - 1.05;
+    player.yaw = FLOOR_EXIT_YAW[next] ?? 0;
+    player.pitch = -0.03;
+    player.walkPhase = 0;
+    player.moveAmount = 0;
+  }
+  player.floorTarget = 0;
+  player.floorSmooth = 0;
+  keys.clear();
+  player.dragging = false;
+  clearBubbles();
+  hidePrompt();
+  applyFloorVisibility();
+  updateFloorBadge();
+  if (sfx.started) sfx.setRoomTone(next);
+  const anchor = state.tower?.getTalkAnchor(next);
+  if (anchor) {
+    const cat = next === 1 ? 'ambient.lobby' : 'ambient.breakroom';
+    addBubble(anchor, ChatterPack.pick(cat, `${cat}-arrive-${next}-${simTime.toFixed(1)}`), '');
+  }
+  updateCamera();
+  updateAimUi();
+  updateOverlayNote();
+  toast(`Floor ${FLOOR_SHORT[next]} · ${FLOOR_NAMES[next]}`, 'good', 2400);
+}
+
+function rebuildOffice() {
+  const hadPanel = state.panelOpen;
+  if (hadPanel) hidePanelNoRelock();
+  for (const w of state.workers) w.dispose();
+  state.workers = [];
+  state.workerById = new Map();
+  if (state.props) {
+    state.props.dispose();
+    state.props = null;
+  }
+  if (state.office) {
+    state.office.dispose();
+    state.office = null;
+  }
+  clearBubbles();
+
+  state.layout = computeLayout(state.projects);
+  state.office = createOffice(scene, physics, state.layout);
+  state.props = new PropSystem(scene, physics, state.layout);
+  state.workers = state.layout.spots.map((spot, i) => new Worker({
+    scene,
+    world: physics,
+    spot,
+    index: i,
+    onSay: (worker, text, kind) => addBubble(worker, text, kind),
+    onSit: (worker) => state.props?.resetChair(worker.spot),
+    findFreeSpot: state.office.findFreeSpot
+  }));
+  state.workerById = new Map(state.workers.map((w) => [w.id, w]));
+  state.signature = signatureOf(state.projects);
+
+  // If live data moved the furniture onto the player, hop to a free spot.
+  if (state.floor === 0 && collidesAt(player.x, player.z)) {
+    const free = state.office.findFreeSpot(player.x, player.z);
+    player.x = free.x;
+    player.z = free.z;
+  }
+  applyFloorVisibility();
+  hidePrompt();
+  updateStats();
+  if (hadPanel && !state.fallback && !state.pointerLocked) showOverlay('pause');
+}
+
+function applyOffice(data, badgeMode) {
+  const projects = data.projects || [];
+  const sig = signatureOf(projects);
+  const sameLayout = Boolean(state.layout) && sig === state.signature;
+  state.projects = projects;
+  state.badgeMode = badgeMode;
+  state.pendingCount = Number(data.pendingCount) || 0;
+  state.lastBridgeError = data.error || '';
+
+  if (!sameLayout) {
+    rebuildOffice();
+  } else {
+    for (const w of state.workers) {
+      const project = projects.find((p) => p.id === w.spot.project.id);
+      const chat = project?.chats.find((c) => c.id === w.chatId);
+      if (chat) w.setData(chat);
+    }
+    updateStats();
+  }
+  updateBadge();
+  updateOverlayNote();
+  if (state.panelOpen && state.panelWorker) {
+    const w = state.workerById.get(state.panelWorker.id);
+    if (w) {
+      state.panelWorker = w;
+      state.panelSpot = w.spot;
+      fillPanel(w);
+    } else {
+      hidePanelNoRelock();
+    }
+  }
+}
+
+async function refreshOffice(initial = false) {
+  if (state.apiPaused) return;
+  const res = await fetchOffice();
+  if (!res.reachable) {
+    if (initial) {
+      state.lastBridgeError = res.error || '';
+      applyOffice(demoOffice(), 'demo');
+    } else if (state.badgeMode === 'live' || state.badgeMode === 'demo-wait') {
+      state.badgeMode = 'lost';
+      updateBadge();
+      updateOverlayNote();
+    }
+    return;
+  }
+  if (!res.projects.length) {
+    if (state.badgeMode !== 'demo-wait') applyOffice(demoOffice(), 'demo-wait');
+    return;
+  }
+  state.liveEver = true;
+  applyOffice({ projects: res.projects, pendingCount: res.pendingCount, error: '' }, 'live');
+}
+
+// ---------- Overlay / pointer lock / fallback ----------
+function showOverlay(kind) {
+  dom.overlay.classList.remove('hidden');
+  dom.startBtn.textContent = kind === 'start' ? 'CLOCK IN' : 'GET BACK TO WORK';
+  dom.fallbackBtn.classList.toggle('hidden', !state.lockFailed);
+  dom.errorBox.classList.add('hidden');
+  updateOverlayNote();
+}
+
+function onPointerLockFailed() {
+  if (state.panelOpen) return;
+  state.lockFailed = true;
+  showOverlay(state.startedOnce ? 'pause' : 'start');
+  dom.fallbackBtn.classList.remove('hidden');
+  updateOverlayNote();
+  hidePrompt();
+}
+
+function requestStart() {
+  sfx.start();
+  const el = renderer.domElement;
+  if (!el.requestPointerLock) {
+    onPointerLockFailed();
+    return;
+  }
+  try {
+    const result = el.requestPointerLock();
+    if (result && typeof result.catch === 'function') result.catch(() => onPointerLockFailed());
+  } catch {
+    onPointerLockFailed();
+  }
+}
+
+function beginFallback() {
+  state.lockFailed = true;
+  state.fallback = true;
+  state.startedOnce = true;
+  dom.overlay.classList.add('hidden');
+  keys.clear();
+  player.dragging = false;
+  sfx.start();
+  hidePrompt();
+  toast('No mouse capture here. Hold the left mouse button and drag to look. Press F to use the tool. WASD still walks.', '', 5600);
+}
+
+function isPlaying() {
+  return !state.panelOpen && (state.pointerLocked || state.fallback);
+}
+
+// ---------- Aiming ----------
+function pickAim({ range, coneCos, kinds }) {
+  camera.getWorldDirection(TMP_FWD);
+  const ox = camera.position.x;
+  const oy = camera.position.y;
+  const oz = camera.position.z;
+  let best = null;
+  const consider = (kind, obj, point, bias) => {
+    const dx = point.x - ox;
+    const dy = point.y - oy;
+    const dz = point.z - oz;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist > range || dist < 0.2) return;
+    const dot = (dx * TMP_FWD.x + dy * TMP_FWD.y + dz * TMP_FWD.z) / dist;
+    if (dot < coneCos) return;
+    const score = (1 - dot) * 12 + dist * 0.018 + bias;
+    if (!best || score < best.score) best = { kind, obj, point: point.clone(), score, dist };
+  };
+  const onOps = state.floor === 0;
+  if (onOps && kinds.includes('worker')) {
+    for (const w of state.workers) consider('worker', w, w.getAimPoint(TMP_A), 0);
+  }
+  if (onOps && kinds.includes('desk')) {
+    for (const w of state.workers) {
+      consider('desk', w, TMP_A.set(w.spot.x, DESK_TOP + 0.5, w.spot.deskZ + 0.4), 0.02);
+    }
+  }
+  if (onOps && kinds.includes('prop') && state.props) {
+    for (const t of state.props.getPropTargets()) consider('prop', t, t.point, 0.025);
+  }
+  if (onOps && kinds.includes('buffy') && state.office) {
+    consider('buffy', state.office.buffy, state.office.buffy.aimPoint, 0.01);
+  }
+  if (kinds.includes('phone') && state.phones) {
+    for (const t of state.phones.getTargets(state.floor)) consider('phone', t.phone, t.point, 0.008);
+  }
+  if (kinds.includes('egg') && state.eggs) {
+    for (const t of state.eggs.getTargets(state.floor)) consider('egg', t.egg, t.point, 0.012);
+  }
+  return best;
+}
+
+function updateAimUi() {
+  if (!isPlaying() || !state.office) {
+    hidePrompt();
+    dom.crosshair.classList.remove('hot');
+    return;
+  }
+  const def = TOOLS[state.selectedTool];
+  const lift = state.tower?.lift;
+  const liftPrompt = lift ? lift.getPrompt(player.x, player.z) : null;
+  const toolTarget = pickAim({ range: def.range, coneCos: def.cone, kinds: ['worker', 'prop', 'buffy'] });
+  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg'] });
+  dom.crosshair.classList.toggle('hot', Boolean(toolTarget || target || liftPrompt));
+  if (liftPrompt) {
+    setPrompt('E', liftPrompt, true);
+    return;
+  }
+  if (!target) {
+    hidePrompt();
+    return;
+  }
+  if (target.kind === 'worker') {
+    const w = target.obj;
+    if (w.state === 'ragdoll') {
+      setPrompt(null, `${shortTitle(w.title, 34)} is having a little lie-down.`, true);
+    } else if (w.state === 'returning') {
+      setPrompt('E', `Poke ${shortTitle(w.title, 34)} (walking back)`, true);
+    } else if (w.isSleepy()) {
+      setPrompt('E', `Wake ${shortTitle(w.title, 34)}`, true);
+    } else {
+      setPrompt('E', `Poke ${shortTitle(w.title, 34)}`, true);
+    }
+  } else if (target.kind === 'desk') {
+    setPrompt('E', `Read monitor & open desk: ${shortTitle(target.obj.title, 40)}`);
+  } else if (target.kind === 'phone') {
+    const p = target.obj;
+    if (p.state === 'ringing') setPrompt('E', `Answer: ${p.label}`, true);
+    else if (p.state === 'active') setPrompt('E', `Hang up: ${p.label}`, true);
+    else if (p.state === 'held') setPrompt('E', `Resume call: ${p.label}`, true);
+    else setPrompt(null, `${p.label} is idle. It rings now and then.`);
+  } else if (target.kind === 'egg') {
+    setPrompt('E', `Collect golden egg (${state.eggs.foundCount + 1}/${state.eggs.count})`, true);
+  } else {
+    setPrompt('E', 'Talk to Buffy');
+  }
+}
+
+// ---------- Interaction ----------
+function wakeWorker(worker) {
+  if (!worker) return false;
+  if (!worker.isSleepy()) {
+    pokeWorker(worker);
+    if (state.panelOpen && state.panelWorker === worker) {
+      dom.noteFeedback.textContent = 'Already awake. Poked anyway.';
+      dom.noteFeedback.className = 'note-feedback';
+      fillPanel(worker);
+    }
+    return false;
+  }
+  const ok = worker.wake();
+  if (!ok) return false;
+  sfx.wake();
+  worker.getAimPoint(TMP_A);
+  particles.burst(TMP_A, ['#ffe066', '#9df3b6', '#ffffff', '#7fd8ff'], 14, { speed: 2.4, up: 2.0, life: 0.65 });
+  addBubble(worker, ChatterPack.pick('wake', `${worker.id}-${worker.hitCount || 0}-${simTime.toFixed(2)}`), 'happy');
+  toast(`${shortTitle(worker.title, 48)} is awake. For now.`, 'good', 2300);
+  updateStats();
+  if (state.panelOpen && state.panelWorker === worker) fillPanel(worker);
+  return true;
+}
+
+function pokeWorker(worker) {
+  if (!worker || worker.state === 'ragdoll') return false;
+  worker.poke();
+  sfx.poke();
+  addBubble(worker, ChatterPack.pick('poke', `${worker.id}-${worker.hitCount || 0}-${simTime.toFixed(2)}`), '');
+  return true;
+}
+
+function buffyQuip(text) {
+  addBubble(buffyAnchor, text || pick(BUFFY_LINES), '');
+}
+
+function buffyHit(def) {
+  sfx.boing();
+  buffyQuip(pick(BUFFY_HIT_LINES));
+  hitMarker('BONK!');
+  particles.burst(state.office.buffy.aimPoint, def.colors, 12, { speed: 2.4, up: 2.0, life: 0.55 });
+  player.shake = Math.max(player.shake, 0.028);
+}
+
+function interact() {
+  if (!isPlaying()) return;
+  const lift = state.tower?.lift;
+  if (lift && lift.tryInteract(player.x, player.z)) return;
+  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg'] });
+  if (!target) return;
+  if (target.kind === 'worker') {
+    const w = target.obj;
+    if (w.state === 'ragdoll') return;
+    if (w.isSleepy()) wakeWorker(w);
+    else pokeWorker(w);
+  } else if (target.kind === 'desk') {
+    openPanel(target.obj);
+  } else if (target.kind === 'buffy') {
+    buffyQuip();
+    sfx.click();
+  } else if (target.kind === 'phone') {
+    const p = target.obj;
+    if (p.state === 'ringing') {
+      state.phones.answer(p.index);
+      hitMarker('HELLO?');
+      updateStats();
+    } else if (p.state === 'active') {
+      state.phones.hangUp(p.index);
+      hitMarker('CLICK');
+    } else if (p.state === 'held') {
+      state.phones.toggleHold(p.index);
+      hitMarker('BACK ON');
+    } else {
+      sfx.click();
+      toast(`${p.label} is idle. It rings now and then, so keep an ear out.`, '', 2400);
+    }
+  } else if (target.kind === 'egg') {
+    const res = state.eggs.collect(target.obj);
+    if (!res) return;
+    sfx.play('egg');
+    particles.burst(target.point, ['#ffe066', '#ffd23f', '#fff6c2', '#ffb347'], 22, { speed: 3.0, up: 2.6, life: 0.8 });
+    pops.spawn(`EGG ${res.found}/${res.total}`, TMP_B.set(target.point.x, target.point.y + 0.5, target.point.z), { bg: '#ffc83d', color: '#4a2b00', size: 1.05, life: 1.5 });
+    toast(`Golden egg ${res.found}/${res.total}! ${res.joke}`, 'good', 3400);
+    updateFloorBadge();
+  }
+}
+
+function tidyUp() {
+  if (!state.props) return;
+  state.props.resetAll();
+  sfx.click();
+  toast('Tidied up. Every mug is back on its desk and every monitor is upright.', 'good', 2400);
+}
+
+// ---------- Desk panel ----------
+function fillPanel(worker) {
+  if (!worker) return;
+  const mood = worker.effectiveMood();
+  let label = worker.awake ? 'AWAKE & WORKING' : STATUS_NAMES[mood] || 'WAITING';
+  if (worker.state === 'ragdoll') label = 'DIZZY';
+  else if (worker.state === 'returning') label = 'WALKING BACK';
+  dom.panelStatus.textContent = label;
+  dom.panelStatus.className = `status-pill ${mood}`;
+  dom.panelSite.textContent = `${worker.spot.project.siteLabel || worker.spot.project.site} / ${worker.spot.project.name}`;
+  dom.panelTitle.textContent = worker.title;
+  dom.panelMessage.textContent = worker.lastMessage || 'No message snippet yet. The userscript sends the last message from an open chat.';
+  dom.wakeBtn.textContent = worker.isSleepy() ? 'WAKE WORKER' : 'POKE WORKER';
+  dom.wakeBtn.disabled = worker.state !== 'desk';
+}
+
+function openPanel(worker) {
+  if (!worker || state.panelOpen) return;
+  state.panelOpen = true;
+  state.panelSpot = worker.spot;
+  state.panelWorker = worker;
+  keys.clear();
+  player.dragging = false;
+  fillPanel(worker);
+  dom.panel.classList.remove('hidden');
+  dom.overlay.classList.add('hidden');
+  hidePrompt();
+  dom.noteInput.value = '';
+  dom.noteFeedback.textContent = '';
+  dom.noteFeedback.className = 'note-feedback';
+  dom.sendNoteBtn.disabled = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+  setTimeout(() => {
+    try { dom.noteInput.focus({ preventScroll: true }); } catch { /* ignore */ }
+  }, 40);
+}
+
+function hidePanelNoRelock() {
+  dom.panel.classList.add('hidden');
+  state.panelOpen = false;
+  state.panelSpot = null;
+  state.panelWorker = null;
+  try { dom.noteInput.blur(); } catch { /* ignore */ }
+}
+
+function closePanelAndResume() {
+  if (!state.panelOpen) return;
+  hidePanelNoRelock();
+  hidePrompt();
+  if (state.fallback) {
+    sfx.start();
+    return;
+  }
+  requestStart();
+}
+
+async function handleSendNote() {
+  if (!state.panelOpen || !state.panelWorker || !state.panelSpot) return;
+  const worker = state.panelWorker;
+  const text = dom.noteInput.value.trim();
+  dom.noteFeedback.className = 'note-feedback';
+  if (!text) {
+    dom.noteFeedback.textContent = 'Write a short note first.';
+    dom.noteFeedback.className = 'note-feedback bad';
+    return;
+  }
+  if (state.badgeMode === 'demo' || state.badgeMode === 'demo-wait') {
+    dom.noteFeedback.textContent = 'Demo office: notes do not go anywhere. Start the bridge and the userscript for real chats.';
+    dom.noteFeedback.className = 'note-feedback bad';
+    sfx.error();
+    return;
+  }
+  dom.sendNoteBtn.disabled = true;
+  dom.noteFeedback.textContent = 'Sending to the bridge…';
+  const res = await sendNote({ chatId: worker.chatId, text });
+  dom.sendNoteBtn.disabled = false;
+  if (res.ok) {
+    dom.noteFeedback.textContent = res.duplicate
+      ? 'That note is already waiting for delivery.'
+      : 'Note queued. The userscript will deliver it when this chat is open in your browser.';
+    dom.noteFeedback.className = 'note-feedback';
+    dom.noteInput.value = '';
+    sfx.send();
+    toast(`Note queued for ${shortTitle(worker.title, 44)}. Keep that chat open so the userscript can deliver it.`, 'good', 3800);
+  } else {
+    dom.noteFeedback.textContent = res.error || 'Could not queue the note.';
+    dom.noteFeedback.className = 'note-feedback bad';
+    sfx.error();
+  }
+}
+
+// ---------- Tools ----------
+function selectTool(key, withSound = true) {
+  if (!TOOLS[key]) return;
+  state.selectedTool = key;
+  toolView.select(key);
+  for (const s of slots) s.classList.toggle('active', s.dataset.tool === key);
+  if (withSound && state.startedOnce) sfx.click();
+}
+
+function applyHitToWorker(worker, def, dir) {
+  const wasRagdoll = worker.state === 'ragdoll';
+  const fresh = worker.knock({ dir, power: def.power });
+  worker.getAimPoint(TMP_A);
+  const center = TMP_A.clone();
+
+  let quip = null;
+  let quipKind = '';
+  if (def.key === 'stamp') {
+    const word = Math.random() < 0.5 ? 'FIRED' : 'PROMOTED';
+    worker.stampWord = word;
+    worker.stampLeft = 14;
+    worker.screenDirty = true;
+    if (fresh) {
+      pops.spawn(word, TMP_B.set(center.x, center.y + 0.75, center.z), {
+        bg: word === 'PROMOTED' ? '#2fa95f' : '#d63545',
+        color: '#ffffff',
+        size: 1.45,
+        life: 1.65
+      });
+      quip = ChatterPack.pick('reaction.stamp', `${word}-${worker.id}-${worker.hitCount || 0}`);
+      quipKind = 'angry';
+    }
+    hitMarker(word === 'PROMOTED' ? 'PROMOTED!' : 'FIRED!');
+  } else {
+    if (fresh || Math.random() < 0.45) {
+      quip = ChatterPack.pick(`reaction.${def.key}`, `${def.key}-${worker.id}-${worker.hitCount || 0}-${simTime.toFixed(2)}`);
+    }
+    hitMarker(def.hitWord);
+  }
+  if (quip) addBubble(worker, quip, quipKind);
+
+  particles.burst(center, def.colors, def.key === 'spray' ? 10 : 16, {
+    speed: def.key === 'spray' ? 2.2 : 3.4,
+    up: def.key === 'spray' ? 1.2 : 2.4,
+    life: def.key === 'spray' ? 0.55 : 0.7
+  });
+  state.props?.knockSpot(worker.spot, dir, def.power);
+  player.shake = Math.max(player.shake, def.shake);
+  sfx.yelp();
+  if (wasRagdoll) worker.ragdollTimeLeft = Math.max(worker.ragdollTimeLeft, 3.2 + Math.random() * 0.8);
+  updateStats();
+}
+
+function applyHitToProp(target, def, dir) {
+  state.props.hitProp(target.ref, dir, def.power);
+  hitMarker(def.hitWord);
+  particles.burst(target.point, def.colors, 14, {
+    speed: def.key === 'spray' ? 1.8 : 3.0,
+    up: def.key === 'spray' ? 1.1 : 2.1,
+    life: 0.6
+  });
+  player.shake = Math.max(player.shake, def.shake * 0.8);
+  sfx.thump();
+  hitMarker(def.hitWord);
+}
+
+function useTool() {
+  if (!isPlaying()) return false;
+  const now = performance.now();
+  if (now < player.cooldownUntil) return false;
+  const def = TOOLS[state.selectedTool];
+  player.cooldownUntil = now + def.cooldown * 1000;
+  toolView.play(def.key, def.anim);
+  if (typeof sfx[def.sfx] === 'function') sfx[def.sfx]();
+  player.recoil = def.key === 'whip' ? -0.036 : -0.022;
+  if (def.key === 'spray') player.sprayMist = 0.3;
+
+  const target = pickAim({ range: def.range, coneCos: def.cone, kinds: ['worker', 'prop', 'buffy'] });
+  camera.getWorldDirection(TMP_FWD);
+  if (!target) {
+    if (def.key === 'whip') {
+      TMP_A.copy(camera.position).addScaledVector(TMP_FWD, 2.2);
+      particles.burst(TMP_A, def.colors, 8, { speed: 1.6, up: 1.2, life: 0.35, gravity: 4 });
+    }
+    return true;
+  }
+  if (target.kind === 'worker') {
+    TMP_C.set(target.point.x - camera.position.x, 0, target.point.z - camera.position.z);
+    if (TMP_C.lengthSq() < 0.0001) TMP_C.set(TMP_FWD.x, 0, TMP_FWD.z);
+    TMP_C.normalize();
+    applyHitToWorker(target.obj, def, TMP_C.clone());
+  } else if (target.kind === 'prop') {
+    TMP_C.set(target.point.x - camera.position.x, 0, target.point.z - camera.position.z);
+    if (TMP_C.lengthSq() < 0.0001) TMP_C.set(TMP_FWD.x, 0, TMP_FWD.z);
+    TMP_C.normalize();
+    applyHitToProp(target, def, TMP_C.clone());
+  } else if (target.kind === 'buffy') {
+    buffyHit(def);
+  }
+  return true;
+}
+
+// ---------- Movement, camera, simulation step ----------
+function updatePlayer(dt) {
+  let moved = 0;
+  if (isPlaying() && !state.tower?.lift.riding) {
+    const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    if (f || s) {
+      const len = Math.hypot(f, s);
+      const fwdX = -Math.sin(player.yaw);
+      const fwdZ = -Math.cos(player.yaw);
+      const rightX = Math.cos(player.yaw);
+      const rightZ = -Math.sin(player.yaw);
+      const speed = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 7.0 : 4.7;
+      const dx = ((fwdX * f + rightX * s) / len) * speed * dt;
+      const dz = ((fwdZ * f + rightZ * s) / len) * speed * dt;
+      const oldX = player.x;
+      const oldZ = player.z;
+      const nx = clamp(player.x + dx, -28.0, 28.0);
+      if (!collidesAt(nx, player.z)) player.x = nx;
+      const nz = clamp(player.z + dz, -27.0, 26.4);
+      if (!collidesAt(player.x, nz)) player.z = nz;
+      moved = Math.hypot(player.x - oldX, player.z - oldZ);
+      if (moved > 0.0001) player.walkPhase += moved * 6.0;
+    }
+  }
+  const targetMove = moved > 0.0001 ? 1 : 0;
+  player.moveAmount += (targetMove - player.moveAmount) * Math.min(1, dt * 10);
+  const targetFloor = state.floor === 0 ? floorHeightAt(player.x, player.z) : 0;
+  player.floorTarget = targetFloor;
+  player.floorSmooth += (targetFloor - player.floorSmooth) * Math.min(1, dt * 12);
+}
+
+function updateCamera() {
+  const bob = Math.sin(player.walkPhase) * 0.028 * player.moveAmount;
+  const lift = state.tower?.lift;
+  const baseY = lift?.riding ? lift.carY : (state.floor === 0 ? player.floorSmooth : FLOOR_BASE[state.floor]);
+  camera.position.set(player.x, 1.68 + baseY + bob, player.z);
+  const sx = (Math.random() - 0.5) * player.shake;
+  const sy = (Math.random() - 0.5) * player.shake;
+  const roll = Math.sin(player.walkPhase * 0.5) * 0.005 * player.moveAmount + (Math.random() - 0.5) * player.shake * 0.5;
+  camera.rotation.set(player.pitch + sx + player.recoil, player.yaw + sy, roll, 'YXZ');
+  camera.updateMatrixWorld(true);
+}
+
+function stepSim(dt) {
+  simTime += dt;
+  updatePlayer(dt);
+  physics.step(1 / 60, dt, 4);
+  for (const w of state.workers) w.update(dt, simTime);
+  if (state.props) state.props.sync(dt);
+  if (state.office) state.office.buffy.update(simTime, camera.position);
+  if (state.tower) state.tower.update(dt);
+  if (state.phones) state.phones.update(dt, state.floor);
+  if (state.eggs) state.eggs.update(dt, simTime);
+  if (state.rig) state.rig.update(dt);
+  toolView.update(dt, simTime, player.moveAmount);
+
+  // Workers rebuild their meshes when they return to a desk, so hide the hall every frame upstairs.
+  if (state.floor !== 0) hideOperationsLayer();
+
+  // While riding, the cabin is sealed: no room bubbles should float over the doors.
+  const riding = Boolean(state.tower?.lift.riding);
+  if (riding && bubbles.length) clearBubbles();
+
+  // Ambient office life: worker chatter, lobby/break-room talk, and the tannoy.
+  if (!riding && simTime >= state.nextTalkAt) {
+    state.nextTalkAt = simTime + 5.5 + Math.random() * 4.5;
+    if (state.floor === 0 && state.workers.length) {
+      const talkers = state.workers.filter((w) => w.state === 'desk');
+      if (talkers.length) {
+        const w = talkers[Math.floor(Math.random() * talkers.length)];
+        const sleepy = w.effectiveMood() !== 'working';
+        const cats = sleepy ? ['ambient.sleepy'] : ['ambient.typing', 'ambient.coffee', 'ambient.cubicle', 'ambient.boss'];
+        const cat = cats[Math.floor(Math.random() * cats.length)];
+        addBubble(w, ChatterPack.pick(cat, `${cat}-${w.index}-${state.ambientSerial++}-${simTime.toFixed(1)}`), '');
+        sfx.play('chatter', { x: w.spot.seatX, y: 1.4, z: w.spot.seatZ });
+      }
+    } else if (state.floor > 0 && state.tower) {
+      const anchor = state.tower.getTalkAnchor(state.floor);
+      if (anchor) {
+        const cat = state.floor === 1 ? 'ambient.lobby' : 'ambient.breakroom';
+        addBubble(anchor, ChatterPack.pick(cat, `${cat}-${state.ambientSerial++}-${simTime.toFixed(1)}`), '');
+        sfx.play('chatter');
+      }
+    }
+  }
+  if (simTime >= state.nextTannoyAt) {
+    state.nextTannoyAt = simTime + 28 + Math.random() * 9;
+    if (state.startedOnce) {
+      toast(pick(TANNOY_LINES), '', 4200);
+      sfx.play('tannoy');
+    }
+  }
+
+  if (player.sprayMist > 0) {
+    player.sprayMist = Math.max(0, player.sprayMist - dt);
+    camera.getWorldDirection(TMP_FWD);
+    toolView.getMuzzleWorld(TMP_A);
+    particles.emitMist(TMP_A, TMP_FWD);
+  }
+  particles.update(dt);
+  pops.update(dt);
+  player.shake *= Math.exp(-dt * 9);
+  player.recoil += (0 - player.recoil) * Math.min(1, dt * 12);
+
+  updateCamera();
+  sfx.setListener(camera.position.x, camera.position.y, camera.position.z, player.yaw);
+  updateBubbles();
+  updateAimUi();
+}
+
+// ---------- Input ----------
+function requestPointerLockingElement() {
+  return document.pointerLockElement === renderer.domElement;
+}
+
+document.addEventListener('pointerlockchange', () => {
+  const locked = requestPointerLockingElement();
+  state.pointerLocked = locked;
+  if (locked) {
+    state.fallback = false;
+    state.lockFailed = false;
+    state.startedOnce = true;
+    dom.overlay.classList.add('hidden');
+    dom.errorBox.classList.add('hidden');
+    dom.fallbackBtn.classList.add('hidden');
+    sfx.start();
+    hidePrompt();
+  } else {
+    keys.clear();
+    player.dragging = false;
+    if (!state.panelOpen && !state.fallback) showOverlay(state.startedOnce ? 'pause' : 'start');
+  }
+});
+
+document.addEventListener('pointerlockerror', () => onPointerLockFailed());
+
+window.addEventListener('keydown', (e) => {
+  if (state.panelOpen) {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      closePanelAndResume();
+    }
+    return;
+  }
+  if (e.code === 'Escape' && state.fallback) {
+    e.preventDefault();
+    state.fallback = false;
+    keys.clear();
+    player.dragging = false;
+    showOverlay('pause');
+    return;
+  }
+  if (!isPlaying()) return;
+  const moveCodes = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
+  if (e.repeat) {
+    if (moveCodes.includes(e.code)) keys.add(e.code);
+    return;
+  }
+  if (e.code === 'Digit1') { selectTool('whip'); return; }
+  if (e.code === 'Digit2') { selectTool('newspaper'); return; }
+  if (e.code === 'Digit3') { selectTool('spray'); return; }
+  if (e.code === 'Digit4') { selectTool('stamp'); return; }
+  if (e.code === 'KeyE') { e.preventDefault(); interact(); return; }
+  if (e.code === 'KeyF' && state.fallback) { e.preventDefault(); useTool(); return; }
+  if (e.code === 'KeyR') { e.preventDefault(); tidyUp(); return; }
+  if (moveCodes.includes(e.code)) {
+    keys.add(e.code);
+    e.preventDefault();
+  }
+});
+
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => {
+  keys.clear();
+  player.dragging = false;
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (state.panelOpen) return;
+  if (state.pointerLocked) {
+    player.yaw -= (e.movementX || 0) * 0.0022;
+    player.pitch -= (e.movementY || 0) * 0.0020;
+    player.pitch = clamp(player.pitch, -1.25, 1.25);
+  } else if (state.fallback && player.dragging) {
+    const dx = e.movementX || 0;
+    const dy = e.movementY || 0;
+    player.dragDist += Math.abs(dx) + Math.abs(dy);
+    player.yaw -= dx * 0.004;
+    player.pitch -= dy * 0.0035;
+    player.pitch = clamp(player.pitch, -1.25, 1.25);
+  }
+});
+
+renderer.domElement.addEventListener('mousedown', (e) => {
+  if (state.panelOpen) return;
+  if (state.pointerLocked) {
+    if (e.button === 0) {
+      e.preventDefault();
+      useTool();
+    }
+    return;
+  }
+  if (state.fallback) {
+    if (e.button === 0) {
+      e.preventDefault();
+      player.dragging = true;
+      player.dragDist = 0;
+    }
+    return;
+  }
+  if (e.button === 0) requestStart();
+});
+
+window.addEventListener('mouseup', (e) => {
+  if (state.fallback && player.dragging) {
+    player.dragging = false;
+    if (e.button === 0 && player.dragDist < 7 && isPlaying()) useTool();
+  }
+});
+
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
+window.addEventListener('wheel', (e) => {
+  if (!isPlaying()) return;
+  e.preventDefault();
+  const order = Object.keys(TOOLS);
+  const idx = order.indexOf(state.selectedTool);
+  const next = (idx + (e.deltaY > 0 ? 1 : -1) + order.length) % order.length;
+  selectTool(order[next]);
+}, { passive: false });
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+dom.startBtn.addEventListener('click', () => {
+  dom.errorBox.classList.add('hidden');
+  sfx.start();
+  requestStart();
+});
+dom.fallbackBtn.addEventListener('click', beginFallback);
+dom.panelClose.addEventListener('click', closePanelAndResume);
+dom.sendNoteBtn.addEventListener('click', handleSendNote);
+dom.wakeBtn.addEventListener('click', () => {
+  const w = state.panelWorker;
+  if (!w) return;
+  if (w.isSleepy()) {
+    wakeWorker(w);
+    dom.noteFeedback.textContent = 'Woken up. Temporarily.';
+    dom.noteFeedback.className = 'note-feedback';
+  } else {
+    pokeWorker(w);
+    dom.noteFeedback.textContent = 'Already awake. Poked anyway.';
+    dom.noteFeedback.className = 'note-feedback';
+  }
+});
+dom.noteInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    handleSendNote();
+  }
+});
+
+for (const s of slots) {
+  s.addEventListener('click', () => {
+    selectTool(s.dataset.tool);
+    try { s.blur(); } catch { /* ignore */ }
+  });
+}
+
+// ---------- Test / inspection API ----------
+function findWorker(idOrTitle) {
+  if (!idOrTitle) return null;
+  return state.workerById.get(idOrTitle)
+    || state.workers.find((w) => w.chatId === idOrTitle || w.title === idOrTitle || w.id === String(idOrTitle))
+    || null;
+}
+
+function apiSpawnWorker(payload = {}) {
+  state.apiPaused = true;
+  let project = payload.projectName ? state.projects.find((p) => p.name === payload.projectName) : null;
+  if (!project) {
+    project = state.projects.find((p) => p.name === 'Test Lab');
+    if (!project) {
+      project = { id: 'test-lab', name: 'Test Lab', site: 'test', siteLabel: 'Test', chats: [] };
+      state.projects.unshift(project);
+    }
+  }
+  testCounter++;
+  const chat = {
+    id: `test-${Date.now().toString(36)}-${testCounter}`,
+    title: payload.title || `Test worker ${testCounter}`,
+    status: ['working', 'waiting', 'done', 'failed'].includes(payload.status) ? payload.status : 'working',
+    lastMessage: payload.lastMessage || 'Just testing the ragdoll physics.',
+    url: '',
+    active: false
+  };
+  project.chats.push(chat);
+  rebuildOffice();
+  updateBadge();
+  updateOverlayNote();
+  const w = state.workers.find((worker) => worker.chatId === chat.id);
+  if (!w) return { ok: false, error: 'No desk was free for the test worker.' };
+  return { ok: true, id: w.id, workerId: w.id, chatId: chat.id, title: chat.title, project: project.name, department: w.spot.dept.name };
+}
+
+function apiHitWorker(id, toolName = 'whip') {
+  state.apiPaused = true;
+  const w = findWorker(id);
+  if (!w) return { ok: false, error: `Worker not found: ${id}` };
+  const def = TOOLS[toolName] || TOOLS.whip;
+  const before = w.getTorsoWorld(new THREE.Vector3()).toArray();
+  w.getAimPoint(TMP_A);
+  TMP_C.set(TMP_A.x - camera.position.x, 0, TMP_A.z - camera.position.z);
+  if (TMP_C.lengthSq() < 0.0001) TMP_C.set(0, 0, -1);
+  TMP_C.normalize();
+  toolView.play(def.key, def.anim);
+  if (typeof sfx[def.sfx] === 'function') sfx[def.sfx]();
+  applyHitToWorker(w, def, TMP_C.clone());
+  return { ok: true, id: w.id, workerId: w.id, chatId: w.chatId, title: w.title, tool: def.key, state: w.state, before };
+}
+
+window.__office = {
+  ready: false,
+  getState() {
+    return {
+      ready: this.ready,
+      badgeMode: state.badgeMode,
+      demo: state.badgeMode === 'demo' || state.badgeMode === 'demo-wait',
+      projects: (state.layout?.departments || []).map((d) => ({ name: d.name, site: d.site, chats: d.spotIds.length, overflow: d.overflow })),
+      workers: state.workers.length,
+      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, status: w.status, state: w.state, mood: w.effectiveMood() })),
+      selectedTool: state.selectedTool,
+      floor: state.floor,
+      floorShort: FLOOR_SHORT[state.floor],
+      floorName: FLOOR_NAMES[state.floor],
+      lift: state.tower ? state.tower.lift.snapshot() : null,
+      phones: state.phones ? state.phones.getStates() : [],
+      eggs: { found: state.eggs ? state.eggs.foundCount : 0, total: state.eggs ? state.eggs.count : 0 },
+      frames: state.frames,
+      panelOpen: state.panelOpen,
+      player: { x: player.x, z: player.z, yaw: player.yaw, pitch: player.pitch },
+      camera: { x: Number(camera.position.x.toFixed(3)), y: Number(camera.position.y.toFixed(3)), z: Number(camera.position.z.toFixed(3)) },
+      fps: state.fps,
+      bridgeUrl: BRIDGE_URL,
+      overflowTotal: state.layout?.overflowTotal || 0,
+      hiddenDepts: state.layout?.hiddenDepts || 0
+    };
+  },
+  spawnWorker(payload = {}) {
+    return apiSpawnWorker(payload);
+  },
+  hitWorker(id, toolName = 'whip') {
+    return apiHitWorker(id, toolName);
+  },
+  step(seconds = 0.25) {
+    const total = clamp(Number(seconds) || 0, 0, 5);
+    const steps = Math.max(1, Math.round(total * 60));
+    for (let i = 0; i < steps; i++) stepSim(1 / 60);
+    return { ok: true, steps, state: this.getState() };
+  },
+  getWorkerPositions() {
+    return state.workers.map((w) => ({
+      id: w.id,
+      title: w.title,
+      status: w.status,
+      state: w.state,
+      mood: w.effectiveMood(),
+      ragdoll: Boolean(w.ragdoll),
+      stamp: w.stampWord || '',
+      awake: Boolean(w.awake),
+      torso: w.getTorsoWorld(new THREE.Vector3()).toArray(),
+      head: w.getHeadWorld(new THREE.Vector3()).toArray()
+    }));
+  },
+  getPropPositions() {
+    if (!state.props) return [];
+    const out = [];
+    for (let i = 0; i < state.props.count; i++) {
+      const spot = state.props.spots[i];
+      for (const prop of ['monitor', 'chair', 'mug', 'paper']) {
+        const b = state.props.bodies[prop][i].body;
+        out.push({ prop, index: i, title: spot.chat.title, pos: [b.position.x, b.position.y, b.position.z], sleeping: b.sleepState === CANNON.Body.SLEEPING });
+      }
+    }
+    return out;
+  },
+  openDesk(id) {
+    const w = findWorker(id);
+    if (!w) return { ok: false, error: 'Worker not found.' };
+    openPanel(w);
+    return { ok: true, panelOpen: state.panelOpen, title: w.title };
+  },
+  wakeWorker(id) {
+    const w = findWorker(id);
+    if (!w) return { ok: false, error: 'Worker not found.' };
+    return { ok: true, woke: wakeWorker(w), state: w.state, awake: w.awake };
+  },
+  selectTool(key) {
+    selectTool(key, false);
+    return state.selectedTool;
+  },
+  debugHideOverlay() {
+    dom.overlay.classList.add('hidden');
+  },
+  debugShowOverlay() {
+    showOverlay('pause');
+  },
+  debugFallback() {
+    beginFallback();
+    return true;
+  },
+  debugTeleport(x, z, yaw = 0, pitch = 0) {
+    const maxZ = state.floor === 0 ? 26.4 : 25.6;
+    player.x = clamp(Number(x) || 0, -27.5, 27.5);
+    player.z = clamp(Number(z) || 0, -26, maxZ);
+    player.yaw = Number(yaw) || 0;
+    player.pitch = clamp(Number(pitch) || 0, -1.25, 1.25);
+    player.floorSmooth = state.floor === 0 ? floorHeightAt(player.x, player.z) : 0;
+    updateCamera();
+    updateAimUi();
+    return { x: player.x, z: player.z, yaw: player.yaw, pitch: player.pitch };
+  },
+  debugLookAt(x, y, z) {
+    const eyeY = 1.68 + (state.floor === 0 ? floorHeightAt(player.x, player.z) : FLOOR_BASE[state.floor]);
+    const dx = Number(x) - player.x;
+    const dy = Number(y) - eyeY;
+    const dz = Number(z) - player.z;
+    const flat = Math.hypot(dx, dz) || 0.0001;
+    player.yaw = Math.atan2(-dx, -dz);
+    player.pitch = clamp(Math.atan2(dy, flat), -1.25, 1.25);
+    updateCamera();
+    return { yaw: player.yaw, pitch: player.pitch };
+  },
+  // Jump straight to a floor without riding the lift. For screenshots and debugging only.
+  debugFloor(level) {
+    if (!state.tower) return false;
+    const n = clamp(Math.round(Number(level) || 0), 0, FLOOR_COUNT - 1);
+    state.tower.lift.snapTo(n);
+    applyFloorChange(n, { playerInside: false });
+    return true;
+  },
+  getRenderInfo() {
+    const info = renderer.info.render;
+    return {
+      frames: state.frames,
+      calls: info.calls,
+      triangles: info.triangles,
+      points: info.points,
+      lines: info.lines,
+      canvas: { width: renderer.domElement.width, height: renderer.domElement.height },
+      toneMapping: renderer.toneMapping,
+      exposure: renderer.toneMappingExposure,
+      fog: Boolean(scene.fog),
+      background: scene.background ? `#${scene.background.getHexString()}` : null
+    };
+  },
+  getExtras() {
+    const eggs = state.eggs ? state.eggs.list() : [];
+    return {
+      floors: state.tower ? state.tower.floorsInfo : [],
+      eggsTotal: eggs.length,
+      eggsFound: state.eggs ? state.eggs.foundCount : 0,
+      eggsByFloor: [0, 1, 2].map((f) => eggs.filter((e) => e.floor === f).length),
+      eggs: eggs.map((e) => ({ id: e.id, floor: e.floor, found: e.found })),
+      chatter: ChatterPack.stats(),
+      audio: sfx.debugState(),
+      ui: {
+        hintStrip: dom.hintStrip ? dom.hintStrip.textContent.replace(/\s+/g, ' ').trim() : '',
+        floorBadge: dom.floorBadge ? dom.floorBadge.textContent : '',
+        eggBadge: dom.eggBadge ? dom.eggBadge.textContent : ''
+      }
+    };
+  },
+  lift: {
+    snapshot() { return state.tower ? state.tower.lift.snapshot() : null; },
+    goTo(level, opts = {}) { return state.tower ? state.tower.lift.goTo(level, opts) : false; },
+    callTo(level) { return state.tower ? state.tower.lift.callTo(level) : false; },
+    openDoors() { return state.tower ? state.tower.lift.openDoors() : false; },
+    closeDoors() { return state.tower ? state.tower.lift.closeDoors() : false; },
+    nextFloor() { return state.tower ? state.tower.lift.nextFloor() : false; },
+    snap(level) { return window.__office.debugFloor(level); }
+  },
+  phones: {
+    ring(index = 0, seed = null) { return state.phones ? state.phones.ring(index, seed) : null; },
+    answer(index = 0) { return state.phones ? state.phones.answer(index) : null; },
+    toggleHold(index = 0) { return state.phones ? state.phones.toggleHold(index) : null; },
+    transfer(index = 0) { return state.phones ? state.phones.transfer(index) : null; },
+    hangUp(index = 0) { return state.phones ? state.phones.hangUp(index) : null; },
+    states() { return state.phones ? state.phones.getStates() : []; }
+  },
+  eggs: {
+    list() { return state.eggs ? state.eggs.list() : []; },
+    collect(index) {
+      const r = state.eggs ? state.eggs.forceCollect(index) : null;
+      if (r) updateFloorBadge();
+      return r;
+    },
+    found() { return state.eggs ? state.eggs.foundCount : 0; },
+    count() { return state.eggs ? state.eggs.count : 0; }
+  },
+  getBridgeUrl() {
+    return BRIDGE_URL;
+  }
+};
+
+// ---------- Boot ----------
+function boot() {
+  state.rig = createLightingRig(scene, renderer);
+  state.tower = createOfficeTower({ scene, sfx });
+  state.phones = new PhoneSystem({ scene, sfx, onSay: (phone, text, kind) => addBubble(phone.anchor, text, kind) });
+  state.phones.onHint = (text) => toast(text, '', 4600);
+  state.eggs = new EggSystem({ scene });
+  state.tower.onFloorChange = (level, opts) => applyFloorChange(level, opts);
+  updateBadge();
+  updateFloorBadge();
+  applyOffice(demoOffice(), 'demo');
+  selectTool('whip', false);
+  updateOverlayNote();
+
+  let last = performance.now();
+  let frames = 0;
+  function animate(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+    last = now;
+    stepSim(dt);
+    renderer.render(scene, camera);
+    state.frames++;
+    frames++;
+    updateFps(dt, frames);
+    if (simTime - state.lastStatsAt > 1.0) {
+      state.lastStatsAt = simTime;
+      updateStats();
+      if (state.panelOpen && state.panelWorker) fillPanel(state.panelWorker);
+    }
+    requestAnimationFrame(animate);
+  }
+  requestAnimationFrame(animate);
+
+  window.__office.ready = true;
+  refreshOffice(true);
+  setInterval(() => refreshOffice(false), 2500);
+  if (FORCE_DEMO) updateBadge();
+}
+
+try {
+  boot();
+} catch (err) {
+  showError(err);
+}
