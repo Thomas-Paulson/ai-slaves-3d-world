@@ -1,0 +1,35 @@
+name: live-feed-upload
+on:
+  push:
+    branches: [freebuff/8af9e08c5f9481efc91e3436]
+    paths: ['.upload-tmp/READY']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply office layout fix
+        run: |
+          set -euo pipefail
+          cat .upload-tmp/part-* > /tmp/game.b64
+          echo "27458f69885e6bc4f70b9b4e91c2b275d0086a7cc0101b8df1d4d3f68b13b48b  /tmp/game.b64" | sha256sum -c -
+          base64 -d < /tmp/game.b64 | gzip -dc > /tmp/game.patch
+          echo "5add7e6fa34c3f735df1df3afee516766da6ec6b93cfbdafbc2abb99cd00d205  /tmp/game.patch" | sha256sum -c -
+          git apply --index /tmp/game.patch
+          sha256sum -c <<'SUMS'
+          c6686eaeae9b5479d6e1ca2e2e5cf44a52ae60a96545ea1024d7b22042523f89  README.md
+          d82415754b2d425404b77c6cdb071809d94b41bf6de4ec473d3ee722d26b17  src/main.js
+          74b4f5910e7221057bae5e89d898c792b9e8d60ae7b11fe880ab448661e80352  src/props.js
+          7f3772871e32a229beb2ebd68c6c2b60ac59f578160064c351dee3da98ff3382  src/tower.js
+          a21e29712fdd2cee313bd6fe069b4db30ca68bfbc58f646ecddbdadd638d12b7  src/worker.js
+          49711757ba478c7309e73561120cbf0d675e76d3b04effe452a76f5f40e3b5ab  src/world.js
+          7b8f4e44a31e2d93f73cf2b01da2ae9ca384c06498379b4c5f028a79dfae9699  test/ragecheck.mjs
+          SUMS
+          rm -rf .upload-tmp .github/workflows/live-feed-upload.yml
+          git add -A
+          git -c user.name='Buffy' -c user.email='buffy@freebuff.local' commit -m "Put live departments back inside the three-floor office"
+          git push origin HEAD:freebuff/8af9e08c5f9481efc91e3436
