@@ -1,0 +1,20 @@
+{
+  "name": "ai-slaves-3d-world",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A funny first-person 3D office sandbox for herding your real AI chats.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "bridge": "node bridge.mjs",
+    "check": "node --check server.mjs && node --check bridge.mjs && node --check userscript/buffy-office-bridge.user.js && node --check test/ragecheck.mjs",
+    "test": "node test/ragecheck.mjs"
+  },
+  "dependencies": {
+    "cannon-es": "^0.20.0",
+    "three": "^0.179.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.55.0"
+  }
+}
