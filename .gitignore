@@ -2,3 +2,7 @@ node_modules/
 .shots/
 *.log
 .DS_Store
+direct-link/site/public/index.html
+direct-link/site/public/src/
+direct-link/site/public/live/
+direct-link/site/public/vendor/

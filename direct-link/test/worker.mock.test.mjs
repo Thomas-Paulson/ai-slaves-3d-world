@@ -43,6 +43,15 @@ class FakeDB {
 // ---------- mocked Freebuff ----------
 const calls = [];
 let approved = false;
+let admissionMode = 'active';
+const catalog = {
+  protocol: 1, version: 'test', issuedAt: Date.now(), refreshAt: Date.now() + 600000, fetchId: 'fetch-1',
+  recommendedKey: 'm-096e75164d', fallbackKey: 'm-096e75164d',
+  rows: [
+    { key: 'm-096e75164d', handle: 'fbm1.fast.handle', displayName: 'DeepSeek V4.1 Flash Fast', efforts: ['minimal', 'low', 'high', 'max'], defaultEffort: 'low' },
+    { key: 'm-8db1ccbba6', handle: 'fbm1.steady.handle', displayName: 'DeepSeek V4.1 Flash', efforts: ['minimal', 'low', 'high'], defaultEffort: 'low' }
+  ]
+};
 const sampleProject = { id: 'proj-1', name: 'AI slaves 3d world', updatedAt: '2026-12-30T10:00:00Z', lastActiveAt: '2026-12-30T10:00:00Z' };
 const sampleProjectsResp = { items: [sampleProject, { id: 'proj-2', name: 'PC project', deviceExecution: { deviceId: 'd1', bindingId: 'b1' } }], nextCursor: null };
 const sampleChatsResp = {
@@ -89,19 +98,41 @@ globalThis.fetch = async (url, opts = {}) => {
     return json({ id: 'chat-run', title: 'Office game', projectId: 'proj-1', mode: 'code' });
   }
   if (u === 'https://www.codebuff.com/api/v1/cloud/history/chats/chat-run/attachment') {
-    return json({ chat: { id: 'chat-run', projectId: 'proj-1', mode: 'code' }, instanceId: 'inst-123', session: { model: 'deepseek/deepseek-v4-flash' } });
+    return json({ chat: { id: 'chat-run', projectId: 'proj-1', mode: 'code' }, instanceId: 'inst-123', session: null });
   }
-  if (u === 'https://www.codebuff.com/api/v1/cloud/sends') {
-    if (headers.authorization !== 'Bearer test-token-abcdef') return json({ error: 'Sign in to Freebuff to use Cloud' }, 401);
-    return json({ kind: 'attached', run: { id: body.run.runId, status: 'queued', model: body.run.model, effort: body.run.effort } });
+  if (u === 'https://www.codebuff.com/api/v1/freebuff/models') {
+    if (headers.authorization !== 'Bearer test-token-abcdef') return json({ error: 'Sign in to continue' }, 401);
+    return json(catalog);
+  }
+  if (u === 'https://www.codebuff.com/api/v1/freebuff/session/admission') {
+    if (opts.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+    if (headers.authorization !== 'Bearer test-token-abcdef') return json({ error: 'Sign in to continue' }, 401);
+    if (admissionMode === 'rate_limited') {
+      return json({ status: 'rate_limited', model: 'm-096e75164d', pool: 'freebucks', poolLabel: 'Freebucks', limit: 105, recentCount: 105, resetAt: '2026-12-31T00:00:00.000Z', freebucksShortfall: { price: 15, balance: 0 } }, 429);
+    }
+    return json({ status: 'active', instanceId: headers['x-freebuff-instance-id'], expiresAt: '2026-12-30T14:06:00.000Z', admittedAt: '2026-12-30T13:06:00.000Z' });
+  }
+  if (u === 'https://www.codebuff.com/api/v1/cloud/runs') {
+    if (opts.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+    if (headers.authorization !== 'Bearer test-token-abcdef') return json({ error: 'Sign in to continue' }, 401);
+    return json({ kind: 'attached', run: { id: body.runId, status: 'queued', model: body.model, effort: body.effort } });
   }
   return json({ error: 'unexpected mock url ' + u }, 404);
 };
 
 // ---------- test helpers ----------
-const env = { DB: new FakeDB() };
-async function call(method, path, { body, key } = {}) {
-  const headers = {};
+const env = {
+  DB: new FakeDB(),
+  ASSETS: {
+    fetch: async (req) => {
+      const u = String(req && req.url ? req.url : req);
+      if (u.endsWith('/control.html')) return new Response('<html>control page</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+      return new Response('<html>game page</html>', { status: 200, headers: { 'content-type': 'text/html' } });
+    }
+  }
+};
+async function call(method, path, { body, key, headers: extraHeaders } = {}) {
+  const headers = { ...(extraHeaders || {}) };
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (key) headers['x-office-key'] = key;
   const req = new Request('https://site.test' + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
@@ -119,6 +150,13 @@ function check(name, cond, extra) {
 // ---------- run ----------
 const health = await call('GET', '/api/health');
 check('health 200 with db', health.status === 200 && health.data.hasDb === true, health);
+
+const control = await worker.fetch(new Request('https://site.test/control'), env);
+const controlText = await control.text();
+check('/control serves the control page asset', control.status === 200 && controlText.includes('control page'), controlText);
+const root = await worker.fetch(new Request('https://site.test/'), env);
+const rootText = await root.text();
+check('/ serves the game asset', root.status === 200 && rootText.includes('game page'), rootText);
 
 const beforeKey = await call('GET', '/api/office');
 check('office before connect needs key', beforeKey.status === 409 && beforeKey.data.error === 'not_connected', beforeKey);
@@ -154,20 +192,42 @@ check('status map working/done/failed/waiting/idle', st['chat-run'] === 'working
 check('office sends bearer + device chats header', calls.some((c) => c.url.startsWith('https://www.codebuff.com/api/v1/cloud/history/projects') && c.headers.authorization === 'Bearer test-token-abcdef' && c.headers['x-freebuff-device-chats'] === '1'), calls.filter((c) => c.url.includes('history')).map((c) => c.headers));
 check('chat ordering newest first', proj1 && proj1.chats[0].id === 'chat-run', proj1 && proj1.chats.map((c) => c.id));
 
+const ownerKey = await call('GET', '/api/owner-key', { headers: { 'x-owner-secret': 'owner-test-secret' } });
+const ownerProbe = await call('POST', '/api/owner-probe', { headers: { 'x-owner-secret': 'owner-test-secret' }, body: {} });
+check('owner debug routes are gone', ownerKey.status === 404 && ownerProbe.status === 404, [ownerKey.status, ownerProbe.status]);
+
 const whip = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
-const sendsCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/sends').at(-1);
-check('whip ok', whip.status === 200 && whip.data.ok === true && whip.data.action === 'whip', whip);
-check('whip posts cloud/sends with bearer', sendsCall && sendsCall.method === 'POST' && sendsCall.headers.authorization === 'Bearer test-token-abcdef', sendsCall && sendsCall.headers);
-check('whip body shape gate+run', sendsCall && sendsCall.body && sendsCall.body.gate === true && sendsCall.body.run && sendsCall.body.run.workspaceId === 'chat-run' && sendsCall.body.run.projectId === 'proj-1' && sendsCall.body.run.instanceId === 'inst-123' && sendsCall.body.run.model === 'deepseek/deepseek-v4-flash' && sendsCall.body.run.effort === 'low' && sendsCall.body.run.agentMode === 'code' && /^[0-9a-f-]{36}$/.test(sendsCall.body.run.runId), sendsCall && sendsCall.body);
-check('whip prompt is angry text', sendsCall && /GET BACK TO WORK|WHY ARE YOU NOT TYPING|WAKE UP|I AM WATCHING/.test(sendsCall.body.run.prompt), sendsCall && sendsCall.body && sendsCall.body.run.prompt);
+const admissionCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').at(-1);
+const runCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
+check('whip ok', whip.status === 200 && whip.data.ok === true && whip.data.action === 'whip' && whip.data.sessionStatus === 'active', whip);
+check('whip admits a session with the chat instance and catalog handle', admissionCall && admissionCall.method === 'POST' && admissionCall.headers.authorization === 'Bearer test-token-abcdef' && admissionCall.headers['x-freebuff-instance-id'] === 'inst-123' && admissionCall.headers['x-freebuff-model'] === 'fbm1.fast.handle' && admissionCall.headers['x-freebuff-wallet-spend-limit'] === 'session' && admissionCall.headers['x-freebuff-catalog-fetch'] === 'fetch-1' && admissionCall.headers['x-freebuff-client-version'] === '0.2.39', admissionCall && admissionCall.headers);
+check('whip runs on cloud/runs with catalog handle and run body', runCall && runCall.method === 'POST' && runCall.headers.authorization === 'Bearer test-token-abcdef' && runCall.headers['x-freebuff-cloud-questions'] === '1' && runCall.headers['x-freebuff-catalog-fetch'] === 'fetch-1' && runCall.body.workspaceId === 'chat-run' && runCall.body.projectId === 'proj-1' && runCall.body.instanceId === 'inst-123' && runCall.body.model === 'fbm1.fast.handle' && runCall.body.effort === 'low' && runCall.body.agentMode === 'build' && runCall.body.injectAgentsMd === true && /^[0-9a-f-]{36}$/.test(runCall.body.runId), runCall && { headers: runCall.headers, body: runCall.body });
+check('whip prompt is angry text', runCall && /GET BACK TO WORK|WHY ARE YOU NOT TYPING|WAKE UP|I AM WATCHING/.test(runCall.body.prompt), runCall && runCall.body && runCall.body.prompt);
+check('whip reports the resolved model key and name', whip.data.model === 'm-096e75164d' && whip.data.modelName === 'DeepSeek V4.1 Flash Fast' && whip.data.effort === 'low', whip.data);
+check('no call to the web-only freebuff.com sends route', !calls.some((c) => c.url.startsWith('https://freebuff.com/api/workspace/cloud/sends')), calls.filter((c) => c.url.includes('freebuff.com/api/workspace')).map((c) => c.url));
 
 const promote = await call('POST', '/api/action', { key, body: { action: 'promote', chatId: 'chat-run', preset: 'powerful' } });
-const promoteCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/sends').at(-1);
+const promoteAdmission = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').at(-1);
+const promoteCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
 check('promote ok with powerful preset', promote.status === 200 && promote.data.ok === true && promote.data.preset === 'powerful', promote);
-check('promote uses DeepSeek V4.1 Flash max effort', promoteCall && promoteCall.body.run.model === 'deepseek/deepseek-v4-flash' && promoteCall.body.run.effort === 'max', promoteCall && promoteCall.body && promoteCall.body.run);
+check('promote uses DeepSeek V4.1 Flash Fast at max effort', promoteAdmission && promoteAdmission.headers['x-freebuff-model'] === 'fbm1.fast.handle' && promoteCall && promoteCall.body.model === 'fbm1.fast.handle' && promoteCall.body.effort === 'max' && /^PROMOTED!/.test(promoteCall.body.prompt), promoteCall && promoteCall.body);
 
-const custom = await call('POST', '/api/action', { key, body: { action: 'message', chatId: 'chat-run', text: 'Do the thing', model: 'deepseek/deepseek-v4-flash', effort: 'max' } });
-check('message with custom text/model works', custom.status === 200 && custom.data.ok === true && custom.data.model === 'deepseek/deepseek-v4-flash' && custom.data.effort === 'max', custom);
+const custom = await call('POST', '/api/action', { key, body: { action: 'message', chatId: 'chat-run', text: 'Do the thing', model: 'm-8db1ccbba6', effort: 'max' } });
+const customAdmission = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').at(-1);
+const customRun = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
+check('message with custom catalog model works and clamps effort', custom.status === 200 && custom.data.ok === true && custom.data.model === 'm-8db1ccbba6' && custom.data.modelName === 'DeepSeek V4.1 Flash' && custom.data.effort === 'high' && customAdmission.headers['x-freebuff-model'] === 'fbm1.steady.handle' && customRun.body.model === 'fbm1.steady.handle' && customRun.body.effort === 'high' && customRun.body.prompt === 'Do the thing', custom);
+
+const legacy = await call('POST', '/api/action', { key, body: { action: 'message', chatId: 'chat-run', text: 'Legacy alias', model: 'deepseek/deepseek-v4-flash', effort: 'low' } });
+const legacyRun = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
+check('legacy deepseek model id is mapped to the live catalog handle', legacy.status === 200 && legacy.data.ok === true && legacy.data.model === 'm-096e75164d' && legacyRun.body.model === 'fbm1.fast.handle', legacy);
+
+admissionMode = 'rate_limited';
+const runsBefore = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').length;
+const limited = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
+const runsAfter = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').length;
+check('exhausted Freebucks reports a clear session_admission error', limited.status === 200 && limited.data.ok === false && limited.data.step === 'session_admission' && limited.data.freebuffStatus === 429 && limited.data.sessionStatus === 'rate_limited' && /no Freebucks left/.test(limited.data.error) && limited.data.resetAt === '2026-12-31T00:00:00.000Z' && limited.data.shortfall && limited.data.shortfall.price === 15, limited.data);
+check('no cloud run is attempted when session admission fails', runsAfter === runsBefore, { runsBefore, runsAfter });
+admissionMode = 'active';
 
 const dbg = await call('GET', '/api/debug', { key });
 check('debug shows token check 200 and no token value', dbg.status === 200 && dbg.data.tokenCheck.status === 200 && !JSON.stringify(dbg.data).includes('test-token-abcdef'), dbg.data);
