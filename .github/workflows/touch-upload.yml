@@ -1,0 +1,36 @@
+name: touch-upload
+
+on:
+  push:
+    branches: [freebuff/8af9e08c5f9481efc91e3436]
+    paths:
+      - '.github/workflows/touch-upload.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/8af9e08c5f9481efc91e3436
+          fetch-depth: 0
+
+      - name: Fetch, verify and commit touch controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/1798615896.9c9c34fa33cddecb/w6Ahp7PMaUtE/index-b64.txt" | base64 -d > index.html
+          curl -fsSL "https://tmpfiles.org/dl/1798615891.449bb8d6eeccdcc7/w4AvplPkb9nu/main.js" -o src/main.js
+          curl -fsSL "https://tmpfiles.org/dl/1798615891.3cbaaca412415400/w0ApplPsbtVy/ragecheck.txt" -o test/ragecheck.mjs
+          curl -fsSL "https://tmpfiles.org/dl/1798615891.d3ba79ef09febac3/wqAdpOPMbJLj/style.txt" -o src/style.css
+          echo "064216b7d8ef37921f1d090564adba441a9a66c943958c899cec3b3a6629b2a1  index.html" | sha256sum -c -
+          echo "1d3dfc80d9b73516e6b4632ecfc8d4c09b2cf23fddf75f168205cab990af5763  src/main.js" | sha256sum -c -
+          echo "22578c7b23ff4816efbdc0adb8cf8a3e8deded0ce8e7ee49aed72b8108478ff8  test/ragecheck.mjs" | sha256sum -c -
+          echo "a7a40ef5c722b7fff849b3d5740114a7398b5093b3d693dfba736da4686433ff  src/style.css" | sha256sum -c -
+          git add index.html src/main.js test/ragecheck.mjs src/style.css
+          git rm -q .github/workflows/touch-upload.yml
+          git -c user.name='Buffy' -c user.email='noreply@freebuff.com' commit -m "Add touch controls so the game plays on phones"
+          git push origin HEAD:freebuff/8af9e08c5f9481efc91e3436
