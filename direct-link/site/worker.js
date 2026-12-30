@@ -4,10 +4,11 @@
 
 const AUTH_BASE = 'https://freebuff.com';
 const API_BASE = 'https://www.codebuff.com';
-// Reads, sends and sessions all use the bearer API on www.codebuff.com.
-// Sending needs a Freebuff model session for the chat's workspace instance, then a cloud run.
+// Reads use the bearer API on www.codebuff.com. Sending uses Freebuff Web's cookie gateway when a
+// signed-in browser session cookie is stored; otherwise it falls back to the bearer cloud run API.
 const SESSION_ADMISSION_PATH = '/api/v1/freebuff/session/admission';
 const CLOUD_RUNS_PATH = '/api/v1/cloud/runs';
+const CLOUD_SENDS_PATH = '/api/workspace/cloud/sends';
 const MODELS_PATH = '/api/v1/freebuff/models';
 const CLIENT_VERSION = '0.2.39';
 const RUN_HEADERS = {
@@ -524,8 +525,67 @@ function summarizeResponse(data) {
 async function logAction(env, action, chatId, requestBody, responseBody, ok) {
   try {
     await env.DB.prepare('INSERT INTO actions (id, at, action, chat_id, request_json, response_json, ok) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(crypto.randomUUID(), Date.now(), action, chatId || null, JSON.stringify(requestBody).slice(0, 1500), JSON.stringify(responseBody).slice(0, 2500), ok ? 1 : 0).run();
+      .bind(crypto.randomUUID(), Date.now(), action, chatId || null, JSON.stringify(requestBody).slice(0, 12000), JSON.stringify(responseBody).slice(0, 20000), ok ? 1 : 0).run();
   } catch { /* logging must never break the action */ }
+}
+
+// Strip secrets (the stored cookie and auth-like fields) before anything is logged or returned.
+function sanitizeForLog(value, cookie = '', depth = 0) {
+  if (depth > 10) return '[truncated]';
+  if (typeof value === 'string') {
+    let s = value;
+    if (cookie) s = s.split(cookie).join('[redacted-cookie]');
+    s = s.replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]');
+    return s;
+  }
+  if (Array.isArray(value)) return value.map((item) => sanitizeForLog(item, cookie, depth + 1));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (/cookie|authorization|token|secret|password/i.test(k)) continue;
+      out[k] = sanitizeForLog(v, cookie, depth + 1);
+    }
+    return out;
+  }
+  return value;
+}
+
+function extractGatewayRunId(data) {
+  if (!data || typeof data !== 'object') return '';
+  const candidates = [
+    data.run && data.run.id, data.run && data.run.runId,
+    data.runId, data.id,
+    data.result && data.result.run && data.result.run.id,
+    data.result && data.result.runId, data.result && data.result.id,
+    data.data && data.data.run && data.data.run.id,
+    data.data && data.data.runId
+  ];
+  const hit = candidates.find((c) => typeof c === 'string' && c.trim());
+  return hit ? hit.trim() : '';
+}
+
+async function handleSessionCookie(env, request) {
+  let body;
+  try { body = await request.json(); } catch { return json({ ok: false, error: 'bad_json' }, 400); }
+  if (!body || typeof body !== 'object') return json({ ok: false, error: 'bad_json' }, 400);
+  const raw = body.cookie;
+  if (typeof raw !== 'string') return json({ ok: false, error: 'cookie_required' }, 400);
+  let cookie = raw.trim();
+  if (/^cookie\s*:/i.test(cookie)) cookie = cookie.replace(/^cookie\s*:/i, '').trim();
+  if (!cookie || cookie.length > 8192 || /[\r\n\0]/.test(cookie) || !cookie.includes('=')) {
+    return json({ ok: false, error: 'bad_cookie' }, 400);
+  }
+  await kvSet(env, 'session_cookie', cookie);
+  await kvDel(env, 'session_cookie_last');
+  return json({ ok: true, hasCookie: true });
+}
+
+async function handleSessionStatus(env) {
+  const cookie = await kvGet(env, 'session_cookie');
+  let last = null;
+  try { last = JSON.parse((await kvGet(env, 'session_cookie_last')) || 'null'); } catch { last = null; }
+  const status = last && typeof last.status === 'number' ? last.status : null;
+  return json({ ok: true, hasCookie: Boolean(cookie), lastGatewayStatus: status });
 }
 
 async function handleAction(env, request) {
@@ -602,8 +662,72 @@ async function handleAction(env, request) {
     return json(out, 200);
   }
   const runId = crypto.randomUUID();
+  const sessionCookie = (await kvGet(env, 'session_cookie')) || '';
 
-  // 3. Start (or refresh) the Freebuff model session for this chat.
+  // 3a. Signed-in browser cookie stored: send through Freebuff Web's own gateway, which binds the
+  //     session claim to the chat. The run instance id is the chat attachment id.
+  if (sessionCookie) {
+    const effort = pickEffort(initialRow, requestedEffort);
+    const modelSelector = wantsFreeFlash ? FREE_FLASH_SELECTOR : (customModel ? 'custom' : 'preset');
+    const baseInfo = {
+      action, chatId, preset: resultPreset, model: initialRow.key, modelName: initialRow.displayName,
+      modelSelector, modelRequested: initialRow.key, modelRequestedName: initialRow.displayName,
+      effort: effort || null, runId, route: 'web_gateway'
+    };
+    const gatewayRun = {
+      workspaceId: chatId,
+      ...(projectId ? { projectId } : {}),
+      runId,
+      instanceId,
+      prompt,
+      model: initialRow.handle,
+      agentMode,
+      injectedAgentsMd: true,
+      ...(effort ? { effort } : {})
+    };
+    const gatewayBody = { gate: true, run: gatewayRun };
+    try { await kvSet(env, 'lastModel', JSON.stringify({ at: new Date().toISOString(), action, chatId, preset: resultPreset, key: initialRow.key, displayName: initialRow.displayName, selector: modelSelector, requestedKey: initialRow.key, requestedDisplayName: initialRow.displayName, effort: effort || null, runId, route: 'web_gateway' })); } catch { /* debug info only */ }
+    const gwRes = await fbFetch(AUTH_BASE, CLOUD_SENDS_PATH, {
+      method: 'POST',
+      headers: {
+        cookie: sessionCookie,
+        origin: 'https://freebuff.com',
+        referer: 'https://freebuff.com/',
+        'x-freebuff-cloud-questions': '1'
+      },
+      body: gatewayBody,
+      timeoutMs: 45000
+    });
+    const gwData = gwRes.data;
+    const gwOk = gwRes.ok && !(gwData && typeof gwData === 'object' && (gwData.ok === false || gwData.error));
+    const gwSafe = sanitizeForLog(gwData !== null && gwData !== undefined ? gwData : (gwRes.text || ''), sessionCookie);
+    try { await kvSet(env, 'session_cookie_last', JSON.stringify({ status: gwRes.status, at: new Date().toISOString() })); } catch { /* status info only */ }
+    if (!gwOk) {
+      const status = gwRes.status;
+      const signIn = status === 401 || status === 403;
+      const error = signIn
+        ? `Freebuff rejected the saved sign-in cookie (HTTP ${status}). Sign in to freebuff.com again, copy the new Cookie header, and POST it to /api/session/cookie.`
+        : (gwRes.error || (gwData && (gwData.error || gwData.message)) || `Freebuff web gateway refused the send (HTTP ${status}).`);
+      const out = {
+        ok: false, ...baseInfo, step: 'gateway', freebuffStatus: status, gatewayStatus: status, sessionStatus: 'gateway',
+        needsSignIn: signIn, error, gatewayResponse: gwSafe,
+        body: (gwRes.text || '').slice(0, 600) || null, attachmentStatus: attRes.status
+      };
+      await logAction(env, action, chatId, { action, chatId, route: 'web_gateway', gateway: AUTH_BASE + CLOUD_SENDS_PATH, model: initialRow.key, effort: effort || null, run: gatewayBody }, out, false);
+      return json(out, 200);
+    }
+    const gwRunId = extractGatewayRunId(gwData) || runId;
+    const out = {
+      ok: true, ...baseInfo, runId: gwRunId, requestedRunId: runId,
+      promptPreview: prompt.slice(0, 140), promptChars: prompt.length, attached: Boolean(attRes.ok),
+      freebuffStatus: gwRes.status, gatewayStatus: gwRes.status, sessionStatus: 'gateway',
+      result: summarizeResponse(gwData), gatewayResponse: gwSafe, sentAt: new Date().toISOString()
+    };
+    await logAction(env, action, chatId, { action, chatId, route: 'web_gateway', gateway: AUTH_BASE + CLOUD_SENDS_PATH, model: initialRow.key, effort: effort || null, run: gatewayBody }, out, true);
+    return json(out);
+  }
+
+  // 3b. No cookie stored: old bearer token route. Start (or refresh) the Freebuff model session for this chat.
   //    For the free presets, if Freebuff refuses the plain Flash row for Freebucks (or because an active
   //    free session holds another free model), try catalog rows that cost 0 Freebucks right now.
   //    Never the paid Fast row.
@@ -639,7 +763,7 @@ async function handleAction(env, request) {
     action, chatId, preset: resultPreset, model: row.key, modelName: row.displayName,
     modelSelector, modelRequested: initialRow.key, modelRequestedName: initialRow.displayName,
     ...(fallback ? { fallback } : {}),
-    effort: effort || null, runId
+    effort: effort || null, runId, route: 'cloud_api'
   };
   try { await kvSet(env, 'lastModel', JSON.stringify({ at: new Date().toISOString(), action, chatId, preset: resultPreset, key: row.key, displayName: row.displayName, selector: modelSelector, requestedKey: initialRow.key, requestedDisplayName: initialRow.displayName, ...(fallback ? { fallback } : {}), effort: effort || null, runId })); } catch { /* debug info only */ }
   const admissionRes = admission.res;
@@ -783,7 +907,7 @@ function safeParse(text) {
 }
 
 async function handleDisconnect(env) {
-  for (const key of ['token', 'user', 'officeKey', 'connectedAt', 'lastSnapshot', 'lastError', 'lastModel']) await kvDel(env, key);
+  for (const key of ['token', 'user', 'officeKey', 'connectedAt', 'lastSnapshot', 'lastError', 'lastModel', 'session_cookie', 'session_cookie_last']) await kvDel(env, key);
   await env.DB.prepare("UPDATE login_sessions SET status = 'done' WHERE status = 'pending'").run().catch(() => {});
   return json({ ok: true, disconnected: true });
 }
@@ -827,6 +951,16 @@ export default {
         const auth = await requireKey(env, request, url);
         if (!auth.ok) return auth.response;
         return handleAction(env, request);
+      }
+      if (url.pathname === '/api/session/cookie' && request.method === 'POST') {
+        const auth = await requireKey(env, request, url);
+        if (!auth.ok) return auth.response;
+        return handleSessionCookie(env, request);
+      }
+      if (url.pathname === '/api/session/status' && request.method === 'GET') {
+        const auth = await requireKey(env, request, url);
+        if (!auth.ok) return auth.response;
+        return handleSessionStatus(env);
       }
       if (url.pathname === '/api/debug' && request.method === 'GET') {
         const auth = await requireKey(env, request, url);
