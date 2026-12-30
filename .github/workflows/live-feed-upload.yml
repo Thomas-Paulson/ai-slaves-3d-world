@@ -1,0 +1,37 @@
+name: Apply staged office update
+on:
+  push:
+    branches:
+      - freebuff/8af9e08c5f9481efc91e3436
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/8af9e08c5f9481efc91e3436
+          fetch-depth: 1
+      - name: Apply patch and push
+        run: |
+          set -euo pipefail
+          cat .upload-tmp/part.0 .upload-tmp/part.1 .upload-tmp/part.2 > /tmp/office.b64
+          FLAT=$(tr -d '\n' < /tmp/office.b64 | sha256sum | cut -d' ' -f1)
+          echo "flat=$FLAT"
+          test "$FLAT" = "8c5b98461d951d1617c156081b1c2121506870b51bdab0de406c9272db5787ba"
+          base64 -d /tmp/office.b64 > /tmp/patch.gz
+          GZ=$(sha256sum /tmp/patch.gz | cut -d' ' -f1)
+          test "$GZ" = "090f2c14938cc2f8b73c190c2062ae4bb784901009dd9784635e9ab6dd85528f"
+          gunzip -c /tmp/patch.gz > /tmp/patch.diff
+          PATCH=$(sha256sum /tmp/patch.diff | cut -d' ' -f1)
+          test "$PATCH" = "9521ba554a5c5bd6b303ca20d25b3a2b9e21f0586c778f7b3244f633806d0a19"
+          git apply --check /tmp/patch.diff
+          git apply /tmp/patch.diff
+          sha256sum -c .upload-tmp/SHA256SUMS
+          rm -rf .upload-tmp .github/workflows/live-feed-upload.yml
+          git config user.name "Buffy"
+          git config user.email "buffy@freebuff.local"
+          git add -A
+          git commit -m "Add glass project rooms, wall screens, desk signs and monitor reports"
+          git push origin HEAD:refs/heads/freebuff/8af9e08c5f9481efc91e3436
