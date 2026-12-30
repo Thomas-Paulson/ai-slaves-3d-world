@@ -896,6 +896,14 @@ async function main() {
     check(upperFloors.floor === 0 && upperFloors.floorBadge === 'FLOOR 1 · OPERATIONS', 'the player starts on the Operations floor, looking at the office', `${upperFloors.floor} ${upperFloors.floorBadge}`);
     check(Math.abs(upperFloors.y1 - 8.4) < 0.05 && Math.abs(upperFloors.y2 - 15.8) < 0.05, 'upper-floor workers stand at their own floor height', JSON.stringify({ y1: upperFloors.y1, y2: upperFloors.y2 }));
     check(upperFloors.atDesks === 18, 'all 18 live workers are at desks in the office', String(upperFloors.atDesks));
+    const signExtras = await feedPage.evaluate(() => {
+      const office = window.__office.getExtras().office;
+      const signs = window.__office.getDeskSigns();
+      return { office, signs };
+    });
+    check(signExtras.office.roomScreens === 9 && signExtras.office.glassWalls >= 27, 'all 9 project rooms have glass walls and a big wall screen', JSON.stringify(signExtras.office));
+    check(signExtras.signs.length === 18 && signExtras.signs.every((s) => typeof s.name === 'string' && s.name.trim().length > 2 && typeof s.job === 'string' && s.job.trim().length > 2), 'every desk has a sign with a worker name and job', JSON.stringify(signExtras.signs.slice(0, 2)));
+    check(new Set(signExtras.signs.map((s) => s.name)).size === 18, 'each live worker gets its own name', String(new Set(signExtras.signs.map((s) => s.name)).size));
     const feedDomText = await feedPage.evaluate(() => document.body.textContent || '');
     const listedTitles = expectedChats.map((c) => c.title).filter((t) => feedDomText.includes(t));
     check(listedTitles.length === 0, 'the page shows no flat list of chat titles, only the 3D office', listedTitles.join(' | '));
@@ -906,6 +914,45 @@ async function main() {
     check((await feedPage.locator('#panelTitle').textContent()) === 'AI slave office game', 'desk panel shows the real chat title');
     check((await feedPage.locator('#panelSite').textContent()) === 'Freebuff / AI slaves 3d world', 'desk panel shows the Freebuff site and real project name');
     check((await feedPage.locator('#panelStatus').textContent()) === 'DONE', 'desk panel shows the real chat status', await feedPage.locator('#panelStatus').textContent());
+    const reportCard = await feedPage.evaluate(() => {
+      const c = document.getElementById('reportShot');
+      const data = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      let painted = 0;
+      for (let i = 3; i < data.length; i += 40) if (data[i] > 0) painted++;
+      return {
+        worker: document.getElementById('reportWorker').textContent,
+        file: document.getElementById('reportFile').textContent,
+        date: document.getElementById('reportDate').textContent,
+        status: document.getElementById('reportStatus').textContent,
+        count: document.getElementById('reportCount').textContent,
+        summary: document.getElementById('reportSummary').textContent,
+        painted,
+        canvasW: c.width,
+        canvasH: c.height,
+        report: window.__office.getState().panelReport
+      };
+    });
+    check(/^reports\/\d{4}-\d{2}-\d{2}-ai-slave-office-game\.html$/.test(reportCard.file), 'the monitor shows the report file name', reportCard.file);
+    check(reportCard.status === 'Verified', 'a done chat report shows status Verified', reportCard.status);
+    check(/^\d{2} [A-Z][a-z]{2} \d{4} · \d{2}:\d{2}$/.test(reportCard.date), 'the report shows a date', reportCard.date);
+    check(reportCard.worker.includes(realWorker.name) && reportCard.worker.includes(realWorker.job), 'the report names the worker and job from the desk sign', reportCard.worker);
+    check(reportCard.painted > 40 && reportCard.canvasW === 480 && reportCard.canvasH === 270, 'the report shows a drawn picture', JSON.stringify({ painted: reportCard.painted, w: reportCard.canvasW, h: reportCard.canvasH }));
+    check(reportCard.summary.length > 5 && /Report 1 of 8/.test(reportCard.count), 'the report card opens the worker latest report first', `${reportCard.count} / ${reportCard.summary}`);
+    await feedPage.keyboard.press('d');
+    const reportNext = await feedPage.evaluate(() => ({
+      count: document.getElementById('reportCount').textContent,
+      worker: document.getElementById('reportWorker').textContent,
+      file: document.getElementById('reportFile').textContent,
+      report: window.__office.getState().panelReport
+    }));
+    check(/Report 2 of 8/.test(reportNext.count) && reportNext.file !== reportCard.file && reportNext.report && reportNext.report.index === 2, 'D switches to the next report', JSON.stringify(reportNext));
+    await feedPage.keyboard.press('a');
+    const reportBack = await feedPage.evaluate(() => ({
+      count: document.getElementById('reportCount').textContent,
+      file: document.getElementById('reportFile').textContent,
+      worker: document.getElementById('reportWorker').textContent
+    }));
+    check(/Report 1 of 8/.test(reportBack.count) && reportBack.file === reportCard.file && reportBack.worker === reportCard.worker, 'A switches back to the previous report', JSON.stringify(reportBack));
     await feedPage.locator('#noteInput').fill('A note for the live feed');
     await feedPage.locator('#sendNoteBtn').click();
     const feedNoteFeedback = await feedPage.locator('#noteFeedback').textContent();
@@ -923,7 +970,13 @@ async function main() {
         chats: [
           { id: 'sf1', title: 'Feed working chat', status: 'working' },
           { id: 'sf2', title: 'Feed waiting chat', status: 'waiting' },
-          { id: 'sf3', title: 'Feed done chat', status: 'done' },
+          {
+            id: 'sf3', title: 'Feed done chat', status: 'done', updated: '2026-12-29T09:15:00Z',
+            reports: [
+              { file: 'reports/2026-12-29-feed-done-chat.html', date: '2026-12-29T09:15:00Z', status: 'Verified', summary: 'All good. Shipped.' },
+              { file: 'reports/2026-12-28-feed-done-chat-early.html', date: '2026-12-28T18:02:00Z', status: 'Stopped early', summary: 'Stopped after the first pass.' }
+            ]
+          },
           { id: 'sf4', title: 'Feed failed chat', status: 'failed' },
           { id: 'sf5', title: 'Feed idle chat', status: 'idle' }
         ]
@@ -942,6 +995,31 @@ async function main() {
     const ageLine = await statusPage.locator('#sourceLine').textContent();
     check(ageLine === 'Freebuff live, updated 4 min ago', 'the age line shows minutes for an older feed', ageLine);
     check(statusState.feedUpdatedAt === Date.parse(statusFeed.updatedAt), 'the office keeps the file updatedAt time', String(statusState.feedUpdatedAt));
+    const sfWorker = statusState.workerList.find((w) => w.title === 'Feed done chat');
+    const sfOpened = await statusPage.evaluate((workerId) => window.__office.openDesk(workerId), sfWorker.id);
+    check(sfOpened.ok === true, 'the monitor opens for a done chat with two reports');
+    const sfFirst = await statusPage.evaluate(() => ({
+      file: document.getElementById('reportFile').textContent,
+      status: document.getElementById('reportStatus').textContent,
+      count: document.getElementById('reportCount').textContent,
+      date: document.getElementById('reportDate').textContent,
+      summary: document.getElementById('reportSummary').textContent
+    }));
+    check(sfFirst.file === 'reports/2026-12-29-feed-done-chat.html' && sfFirst.status === 'Verified' && /Report 1 of 6/.test(sfFirst.count) && /2026/.test(sfFirst.date) && /Shipped/.test(sfFirst.summary), 'the monitor opens the latest report first', JSON.stringify(sfFirst));
+    await statusPage.keyboard.press('d');
+    const sfSecond = await statusPage.evaluate(() => ({
+      file: document.getElementById('reportFile').textContent,
+      status: document.getElementById('reportStatus').textContent,
+      count: document.getElementById('reportCount').textContent,
+      date: document.getElementById('reportDate').textContent
+    }));
+    check(sfSecond.file === 'reports/2026-12-28-feed-done-chat-early.html' && sfSecond.status === 'Stopped early' && /Report 2 of 6/.test(sfSecond.count) && /2026/.test(sfSecond.date), 'D shows the older report with its own file, date and Stopped early status', JSON.stringify(sfSecond));
+    await statusPage.keyboard.press('a');
+    check((await statusPage.evaluate(() => document.getElementById('reportFile').textContent)) === 'reports/2026-12-29-feed-done-chat.html', 'A returns to the latest report');
+    await statusPage.locator('#noteInput').focus();
+    await statusPage.keyboard.type('ad');
+    const sfTyped = await statusPage.evaluate(() => ({ value: document.getElementById('noteInput').value, file: document.getElementById('reportFile').textContent }));
+    check(sfTyped.value === 'ad' && sfTyped.file === 'reports/2026-12-29-feed-done-chat.html', 'typing A and D in the note box does not switch reports', JSON.stringify(sfTyped));
     check(errorsStatusFeed.length === 0, 'status test feed page has no uncaught errors', errorsStatusFeed.join(' | '));
     await statusPage.close();
     await statusContext.close();

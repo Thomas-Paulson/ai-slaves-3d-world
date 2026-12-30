@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { FLOOR_BASE } from './tower.js';
+import { workerIdentity } from './reports.js';
 
 export const DESK_TOP = 1.02;
 // The worker sits beside the CRT (not hidden behind it), so faces and typing are easy to see.
@@ -207,11 +208,14 @@ export function computeLayout(projects) {
     chats.forEach((chat, ci) => {
       const pos = placed[ci];
       if (!pos) return;
+      const ident = workerIdentity(chat, project);
       const spot = {
         key: `${project.id}::${chat.id}`,
         id: `${project.id}::${chat.id}`,
         chat,
         project: { id: project.id, name: project.name, site: project.site, siteLabel: project.siteLabel },
+        workerName: ident.name,
+        job: ident.job,
         dept,
         floor,
         baseY,
@@ -486,6 +490,145 @@ function drawBuffyFace(ctx, w, h) {
   ctx.fill();
 }
 
+// The big wall screen in each project room: that project's "game" art, its name, its site and
+// the live count of what its workers are doing.
+function drawRoomScreenInto(ctx, w, h, dept, chats) {
+  const s = dept.style;
+  const list = Array.isArray(chats) ? chats : [];
+  // Dark back wall with a colour haze.
+  const g = ctx.createLinearGradient(0, 0, w, h);
+  g.addColorStop(0, '#141428');
+  g.addColorStop(0.55, s.dark);
+  g.addColorStop(1, '#0d0d1c');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  // Speed stripes on the right.
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  for (let i = 0; i < 9; i++) {
+    ctx.fillStyle = i % 2 ? s.main : '#ffffff';
+    const x = w - 150 - i * 46;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 22, 0);
+    ctx.lineTo(x - 74, h);
+    ctx.lineTo(x - 96, h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+  // "Game" art: jump blocks and a hero, seeded by the project name so each room is its own game.
+  let seed = 2166136261;
+  for (let i = 0; i < dept.name.length; i++) { seed ^= dept.name.charCodeAt(i); seed = Math.imul(seed, 16777619); }
+  let a = seed >>> 0;
+  const rnd = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const cols = [s.main, '#ffd447', '#ff5d8f', '#4b8dff', '#45c96b', s.light];
+  for (let i = 0; i < 14; i++) {
+    const size = 26 + Math.floor(rnd() * 34);
+    const bx = w * 0.44 + rnd() * (w * 0.34);
+    const by = 26 + rnd() * (h * 0.44);
+    ctx.fillStyle = 'rgba(12, 12, 28, 0.55)';
+    ctx.beginPath();
+    ctx.roundRect(bx - 4, by - 4, size + 8, size + 8, 9);
+    ctx.fill();
+    ctx.fillStyle = cols[Math.floor(rnd() * cols.length)];
+    ctx.beginPath();
+    ctx.roundRect(bx, by, size, size, 7);
+    ctx.fill();
+  }
+  const hx = w * 0.855;
+  const hy = h * 0.63;
+  ctx.fillStyle = '#1f2340';
+  ctx.beginPath();
+  ctx.roundRect(hx - 42, hy - 18, 84, 108, 22);
+  ctx.fill();
+  ctx.fillStyle = s.main;
+  ctx.beginPath();
+  ctx.roundRect(hx - 32, hy - 8, 64, 88, 18);
+  ctx.fill();
+  ctx.fillStyle = '#ffd447';
+  ctx.beginPath();
+  ctx.arc(hx + 18, hy + 30, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ffd1a3';
+  ctx.beginPath();
+  ctx.arc(hx, hy - 62, 46, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#1f2340';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  ctx.fillStyle = ['#3a2a24', '#6b3e26', '#f2c14e', '#22223b'][dept.index % 4];
+  ctx.beginPath();
+  ctx.arc(hx, hy - 78, 46, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#1f2340';
+  ctx.beginPath();
+  ctx.arc(hx - 15, hy - 64, 7, 0, Math.PI * 2);
+  ctx.arc(hx + 15, hy - 64, 7, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#6f2d3f';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(hx, hy - 52, 18, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+
+  // Site pill and project name on the left.
+  const textMax = w * 0.5;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const site = String(dept.siteLabel || dept.site || 'OFFICE').toUpperCase();
+  ctx.font = '900 24px "Trebuchet MS", Verdana, sans-serif';
+  const siteW = ctx.measureText(site).width;
+  ctx.fillStyle = s.main;
+  ctx.beginPath();
+  ctx.roundRect(44, 34, siteW + 30, 38, 19);
+  ctx.fill();
+  ctx.fillStyle = '#17172e';
+  ctx.fillText(site, 59, 54);
+  let name = String(dept.name || 'Department');
+  let size = fitText(ctx, name, textMax, 92);
+  if (ctx.measureText(name).width > textMax) {
+    while (name.length > 4 && ctx.measureText(`${name}…`).width > textMax) name = name.slice(0, -1);
+    name = `${name}…`;
+  }
+  ctx.font = `900 ${size}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 12;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.strokeText(name, 46, h * 0.56);
+  ctx.fillStyle = '#fff9e8';
+  ctx.fillText(name, 46, h * 0.56);
+
+  // Live status row: one chip per status that has workers in this room.
+  const counts = { working: 0, waiting: 0, done: 0, failed: 0, idle: 0 };
+  for (const c of list) {
+    const st = ['working', 'waiting', 'done', 'failed', 'idle'].includes(c?.status) ? c.status : 'waiting';
+    counts[st]++;
+  }
+  const chipCols = { working: '#8dff8d', waiting: '#ffe066', done: '#7fd8ff', failed: '#ff7b7b', idle: '#ffb86b' };
+  ctx.font = '900 24px "Trebuchet MS", Verdana, sans-serif';
+  let cx0 = 46;
+  const rowY = h - 34;
+  for (const key of ['working', 'waiting', 'done', 'failed', 'idle']) {
+    if (!counts[key]) continue;
+    const label = `${counts[key]} ${key.toUpperCase()}`;
+    const tw = ctx.measureText(label).width;
+    const chipW = tw + 54;
+    if (cx0 + chipW > w - 30) break;
+    ctx.fillStyle = 'rgba(12, 12, 28, 0.68)';
+    ctx.beginPath();
+    ctx.roundRect(cx0, rowY - 20, chipW, 40, 20);
+    ctx.fill();
+    ctx.fillStyle = chipCols[key];
+    ctx.beginPath();
+    ctx.arc(cx0 + 20, rowY, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff9e8';
+    ctx.fillText(label, cx0 + 36, rowY + 1);
+    cx0 += chipW + 12;
+  }
+}
+
 function drawGoldPlaque(ctx, w, h, text, sub) {
   const g = ctx.createLinearGradient(0, 0, 0, h);
   g.addColorStop(0, '#fff2a8');
@@ -518,14 +661,23 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
   const matCache = new Map();
 
   const mat = (color, opts = {}) => {
-    const key = `${color}|${opts.basic ? 'b' : 'l'}|${opts.side || 'f'}`;
+    const key = `${color}|${opts.basic ? 'b' : 'l'}|${opts.side || 'f'}|${opts.opacity ?? 1}|${opts.transparent ? 1 : 0}|${opts.depthWrite === false ? 0 : 1}`;
     if (matCache.has(key)) return matCache.get(key);
+    const common = {
+      transparent: Boolean(opts.transparent),
+      opacity: opts.opacity ?? 1,
+      side: opts.side || THREE.FrontSide,
+      depthWrite: opts.depthWrite !== false
+    };
     const material = opts.basic
-      ? new THREE.MeshBasicMaterial({ color, toneMapped: false, transparent: Boolean(opts.transparent), opacity: opts.opacity ?? 1, side: opts.side || THREE.FrontSide })
-      : new THREE.MeshLambertMaterial({ color, transparent: Boolean(opts.transparent), opacity: opts.opacity ?? 1, side: opts.side || THREE.FrontSide });
+      ? new THREE.MeshBasicMaterial({ color, toneMapped: false, ...common })
+      : new THREE.MeshLambertMaterial({ color, ...common });
     matCache.set(key, material);
     return material;
   };
+  // Clear glass for the project room walls. Shared by every room.
+  const glassMat = mat('#c8f1ff', { transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false });
+  let glassWallCount = 0;
 
   const rounded = (w, h, d, radius = 0.06, seg = 2) => {
     const r = Math.min(radius, Math.min(w, h, d) * 0.45);
@@ -677,6 +829,7 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
   }
   const floorObstacles = [[], [], []];
   const spotByKey = new Map(layout.spots.map((sp) => [sp.key, sp]));
+  const roomScreens = [];
 
   for (const dept of layout.departments) {
     const s = dept.style;
@@ -707,21 +860,49 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
       }
     }
 
-    // Partitions: back and two sides (front stays open under the sign).
+    // Glass walls: a coloured kick panel, clear glass above it and a coloured frame on top.
     const partMat = mat(s.main);
     const partH = 1.16;
+    const wallH = 3.0;
+    const glassH = wallH - partH;
     const backW = zoneW - 0.12;
     addBox(backW, partH, 0.16, cx, partH / 2, backZ - 0.08, partMat, { cast: true, receive: true, parent: g });
     addBox(0.16, partH, depth - 0.14, cx - halfW + 0.08, partH / 2, cz, partMat, { cast: true, receive: true, parent: g });
     addBox(0.16, partH, depth - 0.14, cx + halfW - 0.08, partH / 2, cz, partMat, { cast: true, receive: true, parent: g });
-    // Light cap strip on partitions.
+    // Light cap strip on the kick panels.
     addBox(backW + 0.04, 0.1, 0.23, cx, partH + 0.03, backZ - 0.08, mat(s.dark), { radius: 0.04, parent: g });
     addBox(0.23, 0.1, depth - 0.1, cx - halfW + 0.08, partH + 0.03, cz, mat(s.dark), { radius: 0.04, parent: g });
     addBox(0.23, 0.1, depth - 0.1, cx + halfW - 0.08, partH + 0.03, cz, mat(s.dark), { radius: 0.04, parent: g });
+    // Glass sheets from the kick panel up to the frame.
+    const glassY = partH + 0.08 + glassH / 2;
+    for (const [gw, gh, gd, gx, gy, gz] of [
+      [backW - 0.14, glassH, 0.05, cx, glassY, backZ - 0.08],
+      [0.05, glassH, depth - 0.3, cx - halfW + 0.08, glassY, cz],
+      [0.05, glassH, depth - 0.3, cx + halfW - 0.08, glassY, cz]
+    ]) {
+      const pane = addBox(gw, gh, gd, gx, gy, gz, glassMat, { radius: 0.02, parent: g });
+      pane.name = 'glass-wall';
+      pane.renderOrder = 2;
+      glassWallCount++;
+    }
+    // Frame rails along the top of the glass.
+    addBox(backW + 0.04, 0.12, 0.22, cx, wallH + 0.06, backZ - 0.08, mat(s.dark), { radius: 0.04, parent: g });
+    addBox(0.22, 0.12, depth + 0.02, cx - halfW + 0.08, wallH + 0.06, cz, mat(s.dark), { radius: 0.04, parent: g });
+    addBox(0.22, 0.12, depth + 0.02, cx + halfW - 0.08, wallH + 0.06, cz, mat(s.dark), { radius: 0.04, parent: g });
+    // Vertical mullions so the walls read as glass panes, not one clear sheet.
+    const frameMat = mat(s.dark);
+    for (const fx of (zoneW > 9 ? [-1 / 3, 1 / 3] : [0])) {
+      addBox(0.1, glassH, 0.14, cx + fx * (backW - 0.3), glassY, backZ - 0.08, frameMat, { radius: 0.03, parent: g });
+    }
+    for (const fz of (depth > 9 ? [-1 / 3, 1 / 3] : [0])) {
+      for (const sx of [-1, 1]) {
+        addBox(0.14, glassH, 0.1, cx + sx * (halfW - 0.08), glassY, cz + fz * (depth - 0.4), frameMat, { radius: 0.03, parent: g });
+      }
+    }
 
-    addStaticBox(backW / 2, partH / 2, 0.09, cx, by + partH / 2, backZ - 0.08);
-    addStaticBox(0.09, partH / 2, (depth - 0.14) / 2, cx - halfW + 0.08, by + partH / 2, cz);
-    addStaticBox(0.09, partH / 2, (depth - 0.14) / 2, cx + halfW - 0.08, by + partH / 2, cz);
+    addStaticBox(backW / 2, wallH / 2, 0.09, cx, by + wallH / 2, backZ - 0.08);
+    addStaticBox(0.09, wallH / 2, (depth - 0.14) / 2, cx - halfW + 0.08, by + wallH / 2, cz);
+    addStaticBox(0.09, wallH / 2, (depth - 0.14) / 2, cx + halfW - 0.08, by + wallH / 2, cz);
     pushObs({ minX: cx - backW / 2, maxX: cx + backW / 2, minZ: backZ - 0.17, maxZ: backZ + 0.01 });
     pushObs({ minX: cx - halfW, maxX: cx - halfW + 0.17, minZ: backZ, maxZ: frontZ });
     pushObs({ minX: cx + halfW - 0.17, maxX: cx + halfW, minZ: backZ, maxZ: frontZ });
@@ -737,9 +918,22 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
     for (const sx of [-1, 1]) {
       for (const z of [frontZ, backZ]) {
         const px = cx + sx * (halfW - 0.1);
-        addMesh(new THREE.CylinderGeometry(0.15, 0.17, 1.62, 10), mat(s.dark), px, 0.81, z, { cast: true, parent: g });
-        addMesh(new THREE.SphereGeometry(0.23, 12, 10), mat('#ffd447'), px, 1.72, z, { cast: true, parent: g });
+        addMesh(new THREE.CylinderGeometry(0.15, 0.17, wallH + 0.34, 10), mat(s.dark), px, (wallH + 0.34) / 2, z, { cast: true, parent: g });
+        addMesh(new THREE.SphereGeometry(0.23, 12, 10), mat('#ffd447'), px, wallH + 0.5, z, { cast: true, parent: g });
       }
+    }
+
+    // Big wall screen on the back wall of the room, showing this project's game.
+    {
+      const screenW = clamp(zoneW - 2.2, 3.0, 7.4);
+      const screenH = clamp(screenW * 0.34, 1.3, 2.2);
+      const screenY = partH + 0.3 + screenH / 2;
+      addBox(screenW + 0.26, screenH + 0.22, 0.12, cx, screenY, backZ - 0.02, mat('#17172e'), { radius: 0.08, parent: g });
+      const deptChats = dept.spotIds.map((key) => spotByKey.get(key)?.chat).filter(Boolean);
+      const screenTex = makeTexture(1024, 360, (sctx, sw, sh) => drawRoomScreenInto(sctx, sw, sh, dept, deptChats));
+      const screenMesh = addMesh(new THREE.PlaneGeometry(screenW, screenH), new THREE.MeshBasicMaterial({ map: screenTex, toneMapped: false }), cx, screenY, backZ + 0.046, { parent: g });
+      screenMesh.name = `room-screen-${dept.index}`;
+      roomScreens.push({ dept, texture: screenTex, ctx: screenTex.image.getContext('2d'), width: 1024, height: 360, sig: deptChats.map((c) => c.status).join(',') });
     }
 
     // Overhead sign over the "door". It never grows wider than the room it stands in.
@@ -842,6 +1036,26 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
     floorGroups.forEach((g, i) => { g.visible = i === f; });
   };
 
+  // Repaint the wall screens when a worker's status changes (for example working -> done).
+  const updateRoomScreens = (projects) => {
+    if (!Array.isArray(projects)) return;
+    for (const scr of roomScreens) {
+      const project = projects.find((p) => p && (p.id === scr.dept.id || p.name === scr.dept.name));
+      if (!project) continue;
+      const chats = scr.dept.spotIds
+        .map((key) => {
+          const sp = spotByKey.get(key);
+          return sp ? (project.chats || []).find((c) => c && c.id === sp.chat.id) || sp.chat : null;
+        })
+        .filter(Boolean);
+      const sig = chats.map((c) => c.status).join(',');
+      if (sig === scr.sig) continue;
+      scr.sig = sig;
+      drawRoomScreenInto(scr.ctx, scr.width, scr.height, scr.dept, chats);
+      scr.texture.needsUpdate = true;
+    }
+  };
+
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
@@ -865,7 +1079,7 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
     matCache.clear();
   };
 
-  return { root, obstacles, floorObstacles, staticBodies, buffy, findFreeSpot, setVisibleFloor, dispose, layout };
+  return { root, obstacles, floorObstacles, staticBodies, buffy, findFreeSpot, setVisibleFloor, updateRoomScreens, dispose, layout, glassWalls: glassWallCount, roomScreens: roomScreens.length };
 }
 
 function buildBuffy(root, mat, rounded, addMesh, addBox, addStaticBox) {

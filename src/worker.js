@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { TICKERS } from './props.js';
+import { workerIdentity } from './reports.js';
 
 const SHIRTS = ['#ff7a59', '#23b5d3', '#ffc145', '#8c63ff', '#ff5d8f', '#3ecf8e', '#f26b4a', '#57a7ff'];
 const SKINS = ['#ffd7a8', '#f2b98b', '#c98f65', '#8f5b3d', '#ffe0bd'];
@@ -111,6 +112,9 @@ export class Worker {
     this.title = spot.chat.title;
     this.status = spot.chat.status;
     this.lastMessage = spot.chat.lastMessage || '';
+    const ident = workerIdentity(spot.chat, spot.project);
+    this.workerName = spot.workerName || ident.name;
+    this.job = spot.job || ident.job;
 
     this.state = 'desk';
     this.awake = false;
@@ -227,7 +231,10 @@ export class Worker {
 
   setData(chat) {
     const statusChanged = chat.status !== this.status;
-    this.title = chat.title;
+    if (chat.title !== this.title) {
+      this.title = chat.title;
+      this.job = workerIdentity(chat, this.spot.project).job;
+    }
     this.status = chat.status;
     this.lastMessage = chat.lastMessage || '';
     if (statusChanged) {

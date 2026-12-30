@@ -211,7 +211,7 @@ function makeScreen(spot, root) {
 function makePlate(spot, root) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
-  canvas.height = 96;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d');
   const w = canvas.width;
   const h = canvas.height;
@@ -226,26 +226,38 @@ function makePlate(spot, root) {
   ctx.beginPath();
   ctx.roundRect(18, 18, 20, h - 36, 8);
   ctx.fill();
-  ctx.fillStyle = '#1f2340';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  let size = 44;
-  const title = String(spot.chat.title || 'Untitled chat');
-  while (size > 20) {
+  // Worker name on the top line, job on the line below it.
+  const name = String(spot.workerName || 'Office Worker');
+  const job = String(spot.job || spot.chat.title || 'AI Worker');
+  let size = 46;
+  while (size > 22) {
     ctx.font = `900 ${size}px "Trebuchet MS", Verdana, sans-serif`;
-    if (ctx.measureText(title).width <= w - 100) break;
+    if (ctx.measureText(name).width <= w - 110) break;
     size -= 2;
   }
   ctx.font = `900 ${size}px "Trebuchet MS", Verdana, sans-serif`;
-  ctx.fillText(fitLine(ctx, title, w - 100), w / 2 + 14, h / 2 + 2);
+  ctx.fillStyle = '#1f2340';
+  ctx.fillText(fitLine(ctx, name, w - 110), w / 2 + 16, 46);
+  let jobSize = 26;
+  while (jobSize > 15) {
+    ctx.font = `800 ${jobSize}px "Trebuchet MS", Verdana, sans-serif`;
+    if (ctx.measureText(job).width <= w - 110) break;
+    jobSize -= 1;
+  }
+  ctx.font = `800 ${jobSize}px "Trebuchet MS", Verdana, sans-serif`;
+  ctx.fillStyle = '#4a4560';
+  ctx.fillText(fitLine(ctx, job, w - 110), w / 2 + 16, 94);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.08, 0.2), material);
-  mesh.position.set(spot.x, DESK_TOP + 0.12 + (Number(spot.baseY) || 0), spot.deskZ + 0.47);
-  mesh.rotation.x = -0.48;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.08, 0.27), material);
+  mesh.position.set(spot.x, DESK_TOP + 0.155 + (Number(spot.baseY) || 0), spot.deskZ + 0.47);
+  mesh.rotation.x = -0.5;
   mesh.renderOrder = 2;
+  mesh.name = `desk-sign-${spot.index}`;
   root.add(mesh);
   return { mesh, texture, material };
 }

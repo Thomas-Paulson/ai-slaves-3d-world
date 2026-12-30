@@ -12,6 +12,7 @@ import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW
 import { EggSystem } from './eggs.js';
 import { PhoneSystem } from './phones.js';
 import { ChatterPack } from './chatter.js';
+import { reportsForChat, formatReportDate, drawReportPicture, reportStatusClass } from './reports.js';
 
 const $ = (id) => document.getElementById(id);
 const dom = {
@@ -23,7 +24,10 @@ const dom = {
   panelStatus: $('panelStatus'), panelSite: $('panelSite'), panelTitle: $('panelTitle'),
   panelMessage: $('panelMessage'), noteInput: $('noteInput'), sendNoteBtn: $('sendNoteBtn'),
   wakeBtn: $('wakeBtn'), noteFeedback: $('noteFeedback'), fatal: $('fatal'),
-  touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct')
+  touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct'),
+  reportCard: $('reportCard'), reportCount: $('reportCount'), reportShot: $('reportShot'), reportImage: $('reportImage'),
+  reportStatus: $('reportStatus'), reportWorker: $('reportWorker'), reportFile: $('reportFile'), reportDate: $('reportDate'),
+  reportSummary: $('reportSummary'), reportPrev: $('reportPrev'), reportNext: $('reportNext')
 };
 const slots = [...document.querySelectorAll('.slot')];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -104,6 +108,10 @@ const state = {
   panelOpen: false,
   panelSpot: null,
   panelWorker: null,
+  reportList: [],
+  reportIndex: 0,
+  reportWorkerId: '',
+  reportEntryKey: '',
   pointerLocked: false,
   fallback: false,
   lockFailed: false,
@@ -515,6 +523,7 @@ function applyOffice(data, badgeMode) {
       const chat = project?.chats.find((c) => c.id === w.chatId);
       if (chat) w.setData(chat);
     }
+    if (state.office && state.office.updateRoomScreens) state.office.updateRoomScreens(projects);
     updateStats();
   }
   updateBadge();
@@ -721,7 +730,7 @@ function updateAimUi() {
       setPrompt('E', `Poke ${shortTitle(w.title, 34)}`, true);
     }
   } else if (target.kind === 'desk') {
-    setPrompt('E', `Read monitor & open desk: ${shortTitle(target.obj.title, 40)}`);
+    setPrompt('E', `Read monitor report: ${shortTitle(target.obj.title, 40)}`);
   } else if (target.kind === 'phone') {
     const p = target.obj;
     if (p.state === 'ringing') setPrompt('E', `Answer: ${p.label}`, true);
@@ -829,7 +838,106 @@ function tidyUp() {
   toast('Tidied up. Every mug is back on its desk and every monitor is upright.', 'good', 2400);
 }
 
-// ---------- Desk panel ----------
+// ---------- Desk panel and monitor reports ----------
+function entryKey(entry) {
+  return `${entry.owner.id}|${entry.report.key}`;
+}
+
+// Reports for the opened worker first, then the other workers in the same project room.
+function buildReportList(worker) {
+  if (!worker || !worker.spot) return [];
+  const dept = worker.spot.dept;
+  const mates = state.workers
+    .filter((w) => w.spot && w.spot.dept === dept)
+    .sort((a, b) => (b === worker ? 1 : 0) - (a === worker ? 1 : 0) || a.spot.index - b.spot.index);
+  const out = [];
+  for (const w of mates) {
+    const project = state.projects.find((p) => p && p.id === w.spot.project.id);
+    const liveChat = project && Array.isArray(project.chats) ? project.chats.find((c) => c && c.id === w.chatId) : null;
+    const base = w.spot.chat || {};
+    const chat = {
+      ...base,
+      ...(liveChat || {}),
+      title: w.title,
+      status: w.status,
+      lastMessage: w.lastMessage,
+      updated: (liveChat && liveChat.updated) || base.updated || '',
+      reports: (liveChat && Array.isArray(liveChat.reports) && liveChat.reports.length ? liveChat.reports : base.reports) || []
+    };
+    for (const report of reportsForChat(chat, w.spot.project)) out.push({ owner: w, report });
+  }
+  return out;
+}
+
+function fillReport(worker) {
+  if (!worker || !dom.reportCard) return;
+  const list = buildReportList(worker);
+  if (state.reportWorkerId !== worker.id) {
+    state.reportWorkerId = worker.id;
+    state.reportIndex = 0;
+    state.reportEntryKey = '';
+  }
+  let idx = state.reportIndex;
+  if (state.reportEntryKey) {
+    const found = list.findIndex((e) => entryKey(e) === state.reportEntryKey);
+    if (found >= 0) idx = found;
+  }
+  idx = list.length ? ((idx % list.length) + list.length) % list.length : 0;
+  state.reportList = list;
+  state.reportIndex = idx;
+  const entry = list[idx] || null;
+  state.reportEntryKey = entry ? entryKey(entry) : '';
+  dom.reportCount.textContent = list.length ? `Report ${idx + 1} of ${list.length}` : 'No report yet';
+  dom.reportPrev.disabled = list.length < 2;
+  dom.reportNext.disabled = list.length < 2;
+  if (!entry) {
+    dom.reportWorker.textContent = '';
+    dom.reportFile.textContent = '';
+    dom.reportDate.textContent = '';
+    dom.reportSummary.textContent = 'This worker has not filed a report yet.';
+    dom.reportStatus.textContent = '';
+    dom.reportStatus.className = 'report-status idle hidden';
+    dom.reportImage.classList.add('hidden');
+    dom.reportShot.classList.remove('hidden');
+    return;
+  }
+  const { owner, report } = entry;
+  dom.reportWorker.textContent = `${owner.workerName || 'Worker'} · ${owner.job || 'AI Worker'}`;
+  dom.reportFile.textContent = report.file;
+  dom.reportDate.textContent = formatReportDate(report.date);
+  dom.reportStatus.textContent = report.status;
+  dom.reportStatus.className = `report-status ${reportStatusClass(report.status)}`;
+  dom.reportSummary.textContent = report.summary || '';
+  // Always draw the made-in-code picture. A report may also point at a real image file.
+  drawReportPicture(dom.reportShot, report, owner.spot.dept.style, `${entryKey(entry)}|${owner.workerName || ''}`);
+  if (report.image) {
+    dom.reportImage.onload = () => {
+      dom.reportImage.classList.remove('hidden');
+      dom.reportShot.classList.add('hidden');
+    };
+    dom.reportImage.onerror = () => {
+      dom.reportImage.classList.add('hidden');
+      dom.reportShot.classList.remove('hidden');
+    };
+    dom.reportImage.classList.add('hidden');
+    dom.reportShot.classList.remove('hidden');
+    dom.reportImage.src = report.image;
+    dom.reportImage.alt = `Picture for ${report.title}`;
+  } else {
+    dom.reportImage.classList.add('hidden');
+    dom.reportImage.removeAttribute('src');
+    dom.reportShot.classList.remove('hidden');
+  }
+}
+
+function stepReport(delta) {
+  if (!state.panelOpen || !state.panelWorker || state.reportList.length < 2) return;
+  state.reportIndex = (state.reportIndex + delta + state.reportList.length) % state.reportList.length;
+  state.reportEntryKey = entryKey(state.reportList[state.reportIndex]);
+  fillReport(state.panelWorker);
+  sfx.click();
+}
+
 function fillPanel(worker) {
   if (!worker) return;
   const mood = worker.effectiveMood();
@@ -843,6 +951,7 @@ function fillPanel(worker) {
   dom.panelMessage.textContent = worker.lastMessage || 'No message snippet yet. The userscript sends the last message from an open chat.';
   dom.wakeBtn.textContent = worker.isSleepy() ? 'WAKE WORKER' : 'POKE WORKER';
   dom.wakeBtn.disabled = worker.state !== 'desk';
+  fillReport(worker);
 }
 
 function openPanel(worker) {
@@ -862,8 +971,9 @@ function openPanel(worker) {
   dom.noteFeedback.className = 'note-feedback';
   dom.sendNoteBtn.disabled = false;
   if (document.pointerLockElement) document.exitPointerLock();
+  // Focus the panel itself, not the note box, so A and D switch reports straight away.
   setTimeout(() => {
-    try { dom.noteInput.focus({ preventScroll: true }); } catch { /* ignore */ }
+    try { dom.panel.focus({ preventScroll: true }); } catch { /* ignore */ }
   }, 40);
 }
 
@@ -872,6 +982,10 @@ function hidePanelNoRelock() {
   state.panelOpen = false;
   state.panelSpot = null;
   state.panelWorker = null;
+  state.reportList = [];
+  state.reportIndex = 0;
+  state.reportWorkerId = '';
+  state.reportEntryKey = '';
   try { dom.noteInput.blur(); } catch { /* ignore */ }
 }
 
@@ -1268,6 +1382,16 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'Escape') {
       e.preventDefault();
       closePanelAndResume();
+      return;
+    }
+    const tag = e.target && e.target.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    if (e.code === 'KeyA') {
+      e.preventDefault();
+      stepReport(-1);
+    } else if (e.code === 'KeyD') {
+      e.preventDefault();
+      stepReport(1);
     }
     return;
   }
@@ -1373,6 +1497,8 @@ dom.startBtn.addEventListener('click', () => {
 });
 dom.fallbackBtn.addEventListener('click', beginFallback);
 dom.panelClose.addEventListener('click', closePanelAndResume);
+dom.reportPrev.addEventListener('click', () => stepReport(-1));
+dom.reportNext.addEventListener('click', () => stepReport(1));
 dom.sendNoteBtn.addEventListener('click', handleSendNote);
 dom.wakeBtn.addEventListener('click', () => {
   const w = state.panelWorker;
@@ -1468,7 +1594,7 @@ window.__office = {
       rooms: (state.layout?.departments || []).map((d) => ({ name: d.name, floor: d.floor, room: d.room, cx: d.centerX, cz: d.centerZ, width: d.width, depth: d.depth })),
       workerFloors: [0, 1, 2].map((f) => state.workers.filter((w) => (w.spot.floor || 0) === f).length),
       workers: state.workers.length,
-      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, status: w.status, state: w.state, mood: w.effectiveMood(), floor: w.spot.floor || 0 })),
+      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, name: w.workerName || '', job: w.job || '', status: w.status, state: w.state, mood: w.effectiveMood(), floor: w.spot.floor || 0 })),
       selectedTool: state.selectedTool,
       floor: state.floor,
       floorShort: FLOOR_SHORT[state.floor],
@@ -1478,6 +1604,21 @@ window.__office = {
       eggs: { found: state.eggs ? state.eggs.foundCount : 0, total: state.eggs ? state.eggs.count : 0 },
       frames: state.frames,
       panelOpen: state.panelOpen,
+      panelReport: (() => {
+        if (!state.panelOpen || !state.reportList[state.reportIndex]) return null;
+        const e = state.reportList[state.reportIndex];
+        return {
+          ownerId: e.owner.id,
+          worker: e.owner.workerName || '',
+          job: e.owner.job || '',
+          file: e.report.file,
+          date: e.report.date,
+          status: e.report.status,
+          image: e.report.image || '',
+          index: state.reportIndex + 1,
+          count: state.reportList.length
+        };
+      })(),
       playing: isPlaying(),
       touch: TOUCH_UI,
       fallback: state.fallback,
@@ -1500,6 +1641,9 @@ window.__office = {
     const steps = Math.max(1, Math.round(total * 60));
     for (let i = 0; i < steps; i++) stepSim(1 / 60);
     return { ok: true, steps, state: this.getState() };
+  },
+  getDeskSigns() {
+    return state.workers.map((w) => ({ id: w.id, title: w.title, name: w.workerName || '', job: w.job || '', floor: w.spot.floor || 0 }));
   },
   getWorkerPositions() {
     return state.workers.map((w) => ({
@@ -1607,6 +1751,9 @@ window.__office = {
       eggs: eggs.map((e) => ({ id: e.id, floor: e.floor, found: e.found })),
       chatter: ChatterPack.stats(),
       audio: sfx.debugState(),
+      office: state.office
+        ? { glassWalls: state.office.glassWalls, roomScreens: state.office.roomScreens }
+        : { glassWalls: 0, roomScreens: 0 },
       ui: {
         hintStrip: dom.hintStrip ? dom.hintStrip.textContent.replace(/\s+/g, ' ').trim() : '',
         floorBadge: dom.floorBadge ? dom.floorBadge.textContent : '',

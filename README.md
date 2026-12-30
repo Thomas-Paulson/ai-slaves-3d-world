@@ -1,6 +1,6 @@
 # AI Slaves 3D World
 
-A funny first-person 3D office for your real AI chats. You are Thomas. Every AI chat is a worker at a desk. The worker's CRT screen and desk panel show the real chat title and status: `WORKING`, `WAITING`, `DONE`, `FAILED` or `IDLE`.
+A funny first-person 3D office for your real AI chats. You are Thomas. Every AI chat is a worker at a desk. The worker's CRT screen and desk panel show the real chat title and status: `WORKING`, `WAITING`, `DONE`, `FAILED` or `IDLE`. Every project (game) gets its own room with glass walls and a big wall screen that shows that project. Every desk has a sign with the worker's name and job.
 
 The live Freebuff chat state comes from a file in the repo (`live/freebuff.json`). The game reads it straight from the site, so your real Freebuff chats show on the public site **with your PC off**. Fake "demo" workers are shown only when that file and the local bridge both have nothing, and the screen says **DEMO OFFICE** when that happens.
 
@@ -43,6 +43,8 @@ A note is delivered only when that exact chat is open and its message box is emp
 | Mouse (click to capture) | Look around; `Esc` frees the mouse |
 | Click | Use the tool in your hand |
 | `E` | Interact: lift, phones, eggs, desks, workers, Buffy |
+| `E` at a monitor | Open that worker's latest report: picture, file name, date and status |
+| `A` `D` at a monitor | Switch between the reports (or use the Previous / Next buttons) |
 | `1` `2` `3` `4` or mouse wheel | Whip, newspaper, spray bottle, rubber stamp |
 | `Esc` | Pause and free the mouse |
 
@@ -55,7 +57,9 @@ The file `live/freebuff.json` holds the live Freebuff chat state. **Buffy refres
 The game fetches `live/freebuff.json` with a relative path, next to the page itself. That works on GitHub Pages and on `http://localhost:3000` alike. It fetches once on load and then every **30 seconds**.
 
 - When the file loads, the office is rebuilt from it: one department per project, one worker per chat. The real chat title shows on the screen and desk panel, and the real status shows as `WORKING`, `WAITING`, `DONE`, `FAILED` or `IDLE`.
-- Departments live inside the old three-floor office: the ground-floor Operations hall, the Lobby & Reception floor and the Break Room & Print floor. Each project gets its own room (with a desk for every chat, a floor mat and a sign that fits the room). You still get Buffy, the red carpet, the lift, reception, phones, the break room, the printers and the egg hunt.
+- Departments live inside the old three-floor office: the ground-floor Operations hall, the Lobby & Reception floor and the Break Room & Print floor. Each project gets its own room with glass walls, a big wall screen that shows that project (its name, site and live worker statuses), a desk for every chat and a sign that fits the room. You still get Buffy, the red carpet, the lift, reception, phones, the break room, the printers and the egg hunt.
+- Every desk has a sign with the worker's name and job. The name is picked from the chat's ID, so it never changes. The job comes from the chat title (for example `Game Dev`, `Sound & Music Dev` or `Bridge Engineer`).
+- Walk up to a monitor and press `E` to read that worker's latest report. The report card shows a picture, the file name, the date and a status such as `Verified`, `Stopped early`, `In progress`, `Waiting` or `Idle`. Press `A` or `D` (or the Previous / Next buttons) to switch between reports. The worker's own reports come first, then the reports of the other workers in the same room.
 - A small line in the corner names the source and the age, for example **Freebuff live, updated 4 min ago**. The badge says **FREEBUFF LIVE**.
 - If the file is missing, empty or broken, the game falls back to the **local bridge** when it is running. If the bridge is off too, it shows the **demo office** with its **DEMO OFFICE** label.
 - The same corner line always names the source: `Freebuff live`, `This PC bridge` or `Demo data`.
@@ -75,7 +79,16 @@ The file looks like this:
 }
 ```
 
-`status` is one of `working`, `waiting`, `done`, `failed` or `idle`. Chats are grouped into departments by their project name. The building has 9 rooms in total (3 on each floor). When there are more projects than rooms, the largest rooms are split in two so rooms are reused, and the biggest projects get the roomiest rooms first. The office holds up to 18 departments, 15 chats per department and 48 workers. If a project has more chats than its room has desks, the sign shows `+N more` and the HUD counts them as `in the cloud`.
+`status` is one of `working`, `waiting`, `done`, `failed` or `idle`. Chats are grouped into departments by their project name. A chat can also have `updated` (the date of its last run) and a `reports` list, newest first:
+
+```json
+"reports": [
+  { "file": "reports/2026-12-29-feed-done-chat.html", "date": "2026-12-29T09:15:00Z", "status": "Verified", "summary": "All good. Shipped." },
+  { "file": "reports/2026-12-28-feed-done-chat-early.html", "date": "2026-12-28T18:02:00Z", "status": "Stopped early", "summary": "Stopped after the first pass." }
+]
+```
+
+When a chat has no `reports` list, the game makes one report from the chat itself: the file name is `reports/<date>-<title>.html`, the date is the chat's `updated` time, the status is `Verified` for `done`, `Stopped early` for `failed`, `In progress` for `working`, `Waiting` for `waiting` and `Idle` for `idle`, and the picture is drawn in code. A report can also point at a real image with an `image` field (a path next to the game page). The building has 9 rooms in total (3 on each floor). When there are more projects than rooms, the largest rooms are split in two so rooms are reused, and the biggest projects get the roomiest rooms first. The office holds up to 18 departments, 15 chats per department and 48 workers. If a project has more chats than its room has desks, the sign shows `+N more` and the HUD counts them as `in the cloud`.
 
 ## Bridge routes
 
@@ -125,10 +138,12 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **265 items**, including:
+`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **281 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
 - the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
+- all 9 project rooms with glass walls and a big wall screen, and every desk with a sign that shows a worker name and job;
+- pressing E at a monitor opening the worker's latest report with a drawn picture, file name, date and status (`Verified` for done, `Stopped early` for a stopped run), and `A` / `D` switching reports (and typing A or D in the note box does not switch reports);
 - a 12-project feed reusing rooms (two departments per room) with no project or chat pushed out;
 - a 390x844 phone page with the real feed: CLOCK IN, a drawn 3D office, 18 workers at desks, the lift working with the touch button, the **FREEBUFF LIVE** badge and age line, and no console errors;
 - all five feed statuses (working, waiting, done, failed, idle) mapping to the right workers, and an updatedAt 4 minutes old showing **4 min ago**;
@@ -151,8 +166,9 @@ The first time, run `npx playwright install chromium` if the browser is missing.
 | `bridge.mjs` | Local bridge on port 7777 with the routes above and the status page. |
 | `live/freebuff.json` | Live Freebuff chat state, refreshed by Buffy on every wake. The game reads it from the site. |
 | `src/bridge.js` | Game side: reads the live feed every 30 seconds, polls the bridge `/state` every second, posts `/note`, holds the demo office. |
+| `src/reports.js` | Worker names and jobs for the desk signs, report data from each chat, the report picture and report date/status helpers. |
 | `src/main.js` | Game loop, input, tools, desk panel, badge. |
-| `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, departments. `world.js` places each department in a room of the three-floor building (`ROOM_DEFS`, `computeLayout`); workers and desks work on every floor. |
+| `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, desk signs, departments. `world.js` places each department in a glass-walled room with a big wall screen (`ROOM_DEFS`, `computeLayout`); workers and desks work on every floor. |
 | `src/tower.js`, `src/phones.js`, `src/eggs.js`, `src/lighting.js`, `src/audio.js`, `src/chatter.js`, `src/tools.js` | The other floors, lift, phones, eggs, lighting, sound, chatter and tools. |
 | `userscript/buffy-office-bridge.user.js` | Tampermonkey script for Freebuff, Claude and ChatGPT. `ADAPTERS` at the top holds the selectors. |
 | `test/ragecheck.mjs` | Headless check (`npm test`). |

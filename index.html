@@ -79,6 +79,7 @@
         <div><kbd>W A S D</kbd><span>Walk around</span></div>
         <div><kbd>Mouse click</kbd><span>Look around</span></div>
         <div><kbd>E</kbd><span>Interact: lift, phones, eggs, desks, workers</span></div>
+        <div><kbd>A D</kbd><span>Switch reports at a monitor</span></div>
         <div><kbd>1 2 3 4</kbd><span>Pick whip, newspaper, spray or stamp</span></div>
         <div><kbd>Click</kbd><span>Use the tool in your hand</span></div>
         <div><kbd>Esc</kbd><span>Free the mouse</span></div>
@@ -91,13 +92,34 @@
     </div>
   </div>
 
-  <section id="panel" class="panel hidden" aria-label="Desk panel">
+  <section id="panel" class="panel hidden" aria-label="Desk panel" tabindex="-1">
     <button id="panelClose" class="panel-close" type="button" aria-label="Close desk">×</button>
     <div class="panel-head">
       <span id="panelStatus" class="status-pill">WORKING</span>
       <span id="panelSite" class="panel-site"></span>
     </div>
     <h2 id="panelTitle">Chat title</h2>
+    <div id="reportCard" class="report-card">
+      <div class="report-top">
+        <span class="panel-label">Latest report</span>
+        <span id="reportCount" class="report-count"></span>
+      </div>
+      <div class="report-shot-wrap">
+        <canvas id="reportShot" width="480" height="270" aria-label="Report picture"></canvas>
+        <img id="reportImage" class="hidden" alt="Report picture" />
+        <span id="reportStatus" class="report-status idle hidden"></span>
+      </div>
+      <div id="reportWorker" class="report-worker"></div>
+      <div class="report-meta">
+        <span id="reportFile" class="report-file"></span>
+        <span id="reportDate" class="report-date"></span>
+      </div>
+      <p id="reportSummary" class="report-summary"></p>
+      <div class="report-nav">
+        <button id="reportPrev" class="ghost-btn tiny" type="button"><kbd>A</kbd> Previous report</button>
+        <button id="reportNext" class="ghost-btn tiny" type="button"><kbd>D</kbd> Next report</button>
+      </div>
+    </div>
     <div class="panel-label">Last message from this worker</div>
     <p id="panelMessage" class="panel-message">…</p>
     <label class="panel-label" for="noteInput">Send a note to this worker's chat</label>
