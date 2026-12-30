@@ -19,6 +19,7 @@ export const TICKERS = {
     '> thinking really hard...'
   ],
   waiting: ['> zzz...', '> waiting for a human...', '> dreaming of electric sheep...', '> holding my breath...'],
+  idle: ['> idle...', '> nothing to do...', '> waiting for a task...', '> staring at the wall...'],
   done: ['> task complete. coffee time.', '> shipped it. mostly.', '> done. do not ask again.', '> victory dance (seated)...'],
   failed: ['> ERROR: too much genius.', '> ERROR: context window fell out.', '> ERROR: task failed successfully.', '> ERROR: have you tried turning it off?']
 };
@@ -26,12 +27,14 @@ export const TICKERS = {
 const STATUS_COLORS = {
   working: '#8dff8d',
   waiting: '#ffe066',
+  idle: '#ffb86b',
   done: '#7fd8ff',
   failed: '#ff7b7b'
 };
 const STATUS_LABELS = {
   working: 'WORKING',
   waiting: 'WAITING',
+  idle: 'IDLE',
   done: 'DONE',
   failed: 'FAILED'
 };
@@ -87,7 +90,7 @@ function drawScreen(screen, spot, info) {
   const { ctx, canvas } = screen;
   const w = canvas.width;
   const h = canvas.height;
-  const mood = ['working', 'waiting', 'done', 'failed'].includes(info.mood) ? info.mood : 'working';
+  const mood = ['working', 'waiting', 'done', 'failed', 'idle'].includes(info.mood) ? info.mood : 'working';
   const color = STATUS_COLORS[mood];
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, w, h);

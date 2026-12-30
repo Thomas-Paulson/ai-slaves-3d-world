@@ -1,7 +1,10 @@
-// The game's connection to Buffy's Office Bridge, plus the demo office used when the bridge is off.
+// The game's connection to the live feed, Buffy's Office Bridge, and the demo office used when both are off.
 const params = new URLSearchParams(location.search);
-export const BRIDGE_URL = (params.get('bridge') || window.BUFFY_BRIDGE_URL || 'http://localhost:4317').replace(/\/+$/, '');
+export const BRIDGE_URL = (params.get('bridge') || window.BUFFY_BRIDGE_URL || 'http://localhost:7777').replace(/\/+$/, '');
 export const FORCE_DEMO = params.get('demo') === '1';
+// The live Freebuff feed sits next to the game page, so the same relative path works on Pages and on localhost.
+export const LIVE_FEED_PATH = 'live/freebuff.json';
+export const LIVE_FEED_REFRESH_MS = 30000;
 
 function chat(id, title, status, lastMessage) {
   return { id, title, status, lastMessage, url: '', active: false };
@@ -74,7 +77,7 @@ function normalizeProjects(raw) {
         .map((c) => ({
           id: String(c.id || `${p.id}:${c.title}`),
           title: String(c.title),
-          status: ['working', 'waiting', 'done', 'failed'].includes(c.status) ? c.status : 'waiting',
+          status: ['working', 'waiting', 'done', 'failed', 'idle'].includes(c.status) ? c.status : 'waiting',
           lastMessage: String(c.lastMessage || ''),
           url: String(c.url || ''),
           active: Boolean(c.active)
@@ -104,11 +107,43 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 1800) {
   }
 }
 
+/** Read the live Freebuff chat feed from this site. Never throws. */
+export async function fetchLiveFeed() {
+  if (FORCE_DEMO) return { ok: false, projects: [], updatedAt: 0, error: 'Demo mode is on.' };
+  try {
+    // A time stamp also gets past caches that hold on to the file for a few minutes.
+    const base = new URL(LIVE_FEED_PATH, document.baseURI);
+    base.searchParams.set('t', String(Date.now()));
+    const res = await fetchWithTimeout(base.href, {}, 2500);
+    if (!res.ok) throw new Error(`Live feed answered ${res.status}`);
+    const data = await res.json();
+    if (!data || typeof data !== 'object') throw new Error('Live feed is not valid JSON.');
+    const source = String(data.source || 'freebuff').toLowerCase();
+    const projects = normalizeProjects((Array.isArray(data.projects) ? data.projects : []).map((p) => ({
+      ...p,
+      site: (p && p.site) || source,
+      siteLabel: (p && p.siteLabel) || 'Freebuff'
+    })));
+    if (!projects.length) return { ok: false, projects: [], updatedAt: 0, error: 'Live feed has no chats.' };
+    const parsed = Date.parse(data.updatedAt || '');
+    return {
+      ok: true,
+      source,
+      label: 'Freebuff',
+      projects,
+      updatedAt: Number.isFinite(parsed) ? parsed : Date.now(),
+      error: ''
+    };
+  } catch (err) {
+    return { ok: false, projects: [], updatedAt: 0, error: err && err.message ? err.message : 'Live feed is off.' };
+  }
+}
+
 /** Ask the bridge for the live office. Never throws. */
 export async function fetchOffice() {
   if (FORCE_DEMO) return { reachable: false, projects: [], pendingCount: 0, error: 'Demo mode is on.' };
   try {
-    const res = await fetchWithTimeout(`${BRIDGE_URL}/api/office`);
+    const res = await fetchWithTimeout(`${BRIDGE_URL}/state`);
     if (!res.ok) throw new Error(`Bridge answered ${res.status}`);
     const data = await res.json();
     return {
@@ -126,7 +161,7 @@ export async function fetchOffice() {
 /** Send a note from the desk panel to the bridge. Never throws. */
 export async function sendNote({ chatId, text }) {
   try {
-    const res = await fetchWithTimeout(`${BRIDGE_URL}/api/message`, {
+    const res = await fetchWithTimeout(`${BRIDGE_URL}/note`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chatId, text })
@@ -135,8 +170,8 @@ export async function sendNote({ chatId, text }) {
     if (!res.ok || !data.ok) {
       return { ok: false, error: data.error || `Bridge answered ${res.status}.` };
     }
-    return { ok: true, entry: data.entry, duplicate: Boolean(data.duplicate) };
+    return { ok: true, entry: data.note || data.entry, duplicate: Boolean(data.duplicate) };
   } catch (err) {
-    return { ok: false, error: 'The bridge is not running. Start it with: npm run bridge' };
+    return { ok: false, error: 'The bridge is not running. Start it with: npm start' };
   }
 }

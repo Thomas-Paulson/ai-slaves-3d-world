@@ -6,7 +6,7 @@ import { PropSystem } from './props.js';
 import { Worker, WORKER_QUIPS } from './worker.js';
 import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
-import { fetchOffice, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO } from './bridge.js';
+import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS } from './bridge.js';
 import { createLightingRig } from './lighting.js';
 import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT } from './tower.js';
 import { EggSystem } from './eggs.js';
@@ -16,7 +16,7 @@ import { ChatterPack } from './chatter.js';
 const $ = (id) => document.getElementById(id);
 const dom = {
   game: $('game'), overlay: $('overlay'), startBtn: $('startBtn'), fallbackBtn: $('fallbackBtn'),
-  overlayNote: $('overlayNote'), errorBox: $('errorBox'), modeBadge: $('modeBadge'), stats: $('stats'),
+  overlayNote: $('overlayNote'), errorBox: $('errorBox'), modeBadge: $('modeBadge'), stats: $('stats'), sourceLine: $('sourceLine'),
   floorBadge: $('floorBadge'), eggBadge: $('eggBadge'), hintStrip: $('hintStrip'),
   crosshair: $('crosshair'), hitMark: $('hitMark'), prompt: $('prompt'), toast: $('toast'),
   bubbles: $('bubbles'), fps: $('fps'), hotbar: $('hotbar'), panel: $('panel'), panelClose: $('panelClose'),
@@ -109,6 +109,9 @@ const state = {
   apiPaused: false,
   liveEver: false,
   lastBridgeError: '',
+  dataSource: 'demo',
+  feedUpdatedAt: 0,
+  nextFeedAt: 0,
   fps: 0,
   lastStatsAt: 0,
   floor: 0,
@@ -149,10 +152,11 @@ const BADGES = {
   demo: ['badge-demo', 'DEMO OFFICE', 'No bridge found. This is a clearly marked demo office.'],
   'demo-wait': ['badge-wait', 'DEMO · WAITING FOR USERSCRIPT', 'The bridge is on, but no chats have reported yet. Demo office shown.'],
   live: ['badge-live', 'LIVE OFFICE', 'Real chats from your AI sites, through the local bridge.'],
+  feed: ['badge-live', 'FREEBUFF LIVE', 'Real Freebuff chats from the live feed on this site.'],
   lost: ['badge-lost', 'BRIDGE LOST · LAST OFFICE', 'The bridge stopped answering. Showing the last live office.']
 };
 
-const STATUS_NAMES = { working: 'WORKING', waiting: 'WAITING', done: 'DONE', failed: 'FAILED' };
+const STATUS_NAMES = { working: 'WORKING', waiting: 'WAITING', done: 'DONE', failed: 'FAILED', idle: 'IDLE' };
 const QUIPS = {
   whip: ['YOWCH!', 'NOT THE WHIP!', 'I WAS TYPING!', 'MY FEELINGS!', 'OKAY, OKAY, I AM AWAKE!', 'THAT IS NOT IN MY CONTRACT!'],
   newspaper: ['HEY! I WAS READING THAT!', 'WHAP? RUDE.', 'PAPER CUT!', 'BAD HUMAN!', 'I WILL TELL BUFFY!', 'I JUST PRINTED THAT!'],
@@ -232,6 +236,35 @@ function updateBadge() {
   dom.modeBadge.title = cfg[2];
 }
 
+function formatAge(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 5) return 'just now';
+  if (s < 60) return `${s} s ago`;
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return `${h} h ago`;
+}
+
+// One honest line that names the source of the workers and, for the live feed, how old it is.
+function updateSourceLine() {
+  if (!dom.sourceLine) return;
+  let text = 'Demo data, no live feed or bridge';
+  if (state.badgeMode === 'feed') {
+    text = `Freebuff live, updated ${formatAge(Date.now() - state.feedUpdatedAt)}`;
+  } else if (state.badgeMode === 'live') {
+    const n = state.workers.length;
+    const d = state.layout ? state.layout.departments.length : 0;
+    text = `This PC bridge, ${n} worker${n === 1 ? '' : 's'} in ${d} department${d === 1 ? '' : 's'}`;
+  } else if (state.badgeMode === 'lost') {
+    text = 'This PC bridge, lost - showing the last live office';
+  } else if (state.badgeMode === 'demo-wait') {
+    text = 'Demo data, the bridge is on but no chats have reported yet';
+  }
+  if (dom.sourceLine.textContent !== text) dom.sourceLine.textContent = text;
+  dom.sourceLine.title = text;
+}
+
 function updateFloorBadge() {
   if (dom.floorBadge) dom.floorBadge.textContent = `FLOOR ${FLOOR_SHORT[state.floor]} · ${FLOOR_NAMES[state.floor].toUpperCase()}`;
   if (dom.eggBadge) dom.eggBadge.textContent = `EGG ${state.eggs ? state.eggs.foundCount : 0}/${state.eggs ? state.eggs.count : 18}`;
@@ -244,14 +277,16 @@ function updateOverlayNote() {
   let note = '';
   if (state.lockFailed && !dom.overlay.classList.contains('hidden')) {
     note = 'Mouse capture was blocked here. Click the button again, or use the no-capture mode below: drag to look, F uses the tool.';
+  } else if (state.badgeMode === 'feed') {
+    note = `FREEBUFF LIVE: ${n} workers in ${d} departments. Source: Freebuff live feed, updated ${formatAge(Date.now() - state.feedUpdatedAt)}.`;
   } else if (state.badgeMode === 'live') {
-    note = `LIVE OFFICE: ${n} workers in ${d} departments.${state.pendingCount ? ` ${state.pendingCount} ${state.pendingCount === 1 ? 'note is' : 'notes are'} waiting for delivery.` : ''}`;
+    note = `LIVE OFFICE: ${n} workers in ${d} departments. Source: this PC bridge.${state.pendingCount ? ` ${state.pendingCount} ${state.pendingCount === 1 ? 'note is' : 'notes are'} waiting for delivery.` : ''}`;
   } else if (state.badgeMode === 'demo-wait') {
     note = 'Bridge is on, but no chats have reported yet. Run the userscript on your AI sites. Demo office is shown for now.';
   } else if (state.badgeMode === 'lost') {
-    note = 'The bridge stopped answering. Showing the last live office. Start it again with: npm run bridge';
+    note = 'The bridge stopped answering. Showing the last live office. Start it again with: npm start';
   } else {
-    note = 'Bridge not found. A demo office is open. For your real chats, start the bridge with: npm run bridge';
+    note = 'Bridge not found. A demo office is open. For your real chats, start the bridge with: npm start';
   }
   dom.overlayNote.textContent = note;
 }
@@ -483,6 +518,7 @@ function applyOffice(data, badgeMode) {
   }
   updateBadge();
   updateOverlayNote();
+  updateSourceLine();
   if (state.panelOpen && state.panelWorker) {
     const w = state.workerById.get(state.panelWorker.id);
     if (w) {
@@ -495,26 +531,60 @@ function applyOffice(data, badgeMode) {
   }
 }
 
+let refreshInFlight = false;
+
 async function refreshOffice(initial = false) {
-  if (state.apiPaused) return;
-  const res = await fetchOffice();
-  if (!res.reachable) {
-    if (initial) {
-      state.lastBridgeError = res.error || '';
-      applyOffice(demoOffice(), 'demo');
-    } else if (state.badgeMode === 'live' || state.badgeMode === 'demo-wait') {
-      state.badgeMode = 'lost';
-      updateBadge();
-      updateOverlayNote();
+  if (state.apiPaused || refreshInFlight) return;
+  refreshInFlight = true;
+  try {
+    // 1. Live feed from this site, on load and every 30 seconds.
+    const now = Date.now();
+    if (initial || now >= state.nextFeedAt) {
+      state.nextFeedAt = Date.now() + LIVE_FEED_REFRESH_MS;
+      const feed = await fetchLiveFeed();
+      if (feed.ok) {
+        state.feedUpdatedAt = feed.updatedAt;
+        state.dataSource = 'feed';
+        state.lastBridgeError = '';
+        state.liveEver = true;
+        applyOffice({ projects: feed.projects, pendingCount: 0, error: '' }, 'feed');
+        return;
+      }
+      // The feed is off, missing or empty. Fall through to the bridge, then demo.
+      state.feedUpdatedAt = 0;
+    } else if (state.badgeMode === 'feed') {
+      updateSourceLine();
+      return;
     }
-    return;
+
+    // 2. This PC bridge, then 3. the demo office.
+    const res = await fetchOffice();
+    if (!res.reachable) {
+      if (initial || state.badgeMode === 'feed') {
+        state.dataSource = 'demo';
+        state.lastBridgeError = res.error || '';
+        applyOffice(demoOffice(), 'demo');
+      } else if (state.badgeMode === 'live' || state.badgeMode === 'demo-wait') {
+        state.badgeMode = 'lost';
+        state.dataSource = 'bridge';
+        updateBadge();
+        updateOverlayNote();
+        updateSourceLine();
+      }
+      return;
+    }
+    if (!res.projects.length) {
+      state.dataSource = 'demo';
+      if (state.badgeMode !== 'demo-wait') applyOffice(demoOffice(), 'demo-wait');
+      else updateSourceLine();
+      return;
+    }
+    state.dataSource = 'bridge';
+    state.liveEver = true;
+    applyOffice({ projects: res.projects, pendingCount: res.pendingCount, error: '' }, 'live');
+  } finally {
+    refreshInFlight = false;
   }
-  if (!res.projects.length) {
-    if (state.badgeMode !== 'demo-wait') applyOffice(demoOffice(), 'demo-wait');
-    return;
-  }
-  state.liveEver = true;
-  applyOffice({ projects: res.projects, pendingCount: res.pendingCount, error: '' }, 'live');
 }
 
 // ---------- Overlay / pointer lock / fallback ----------
@@ -822,6 +892,12 @@ async function handleSendNote() {
   }
   if (state.badgeMode === 'demo' || state.badgeMode === 'demo-wait') {
     dom.noteFeedback.textContent = 'Demo office: notes do not go anywhere. Start the bridge and the userscript for real chats.';
+    dom.noteFeedback.className = 'note-feedback bad';
+    sfx.error();
+    return;
+  }
+  if (state.badgeMode === 'feed') {
+    dom.noteFeedback.textContent = 'The Freebuff live feed is read-only. Notes need this PC bridge and the userscript.';
     dom.noteFeedback.className = 'note-feedback bad';
     sfx.error();
     return;
@@ -1377,6 +1453,10 @@ window.__office = {
       ready: this.ready,
       badgeMode: state.badgeMode,
       demo: state.badgeMode === 'demo' || state.badgeMode === 'demo-wait',
+      source: state.dataSource,
+      sourceLine: dom.sourceLine ? dom.sourceLine.textContent : '',
+      feedUpdatedAt: state.feedUpdatedAt,
+      feedRefreshMs: LIVE_FEED_REFRESH_MS,
       projects: (state.layout?.departments || []).map((d) => ({ name: d.name, site: d.site, chats: d.spotIds.length, overflow: d.overflow })),
       workers: state.workers.length,
       workerList: state.workers.map((w) => ({ id: w.id, title: w.title, status: w.status, state: w.state, mood: w.effectiveMood() })),
@@ -1592,7 +1672,8 @@ function boot() {
 
   window.__office.ready = true;
   refreshOffice(true);
-  setInterval(() => refreshOffice(false), 2500);
+  setInterval(() => refreshOffice(false), 1000);
+  setInterval(updateSourceLine, 1000);
   if (FORCE_DEMO) updateBadge();
 }
 
