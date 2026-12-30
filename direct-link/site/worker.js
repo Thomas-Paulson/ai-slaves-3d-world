@@ -4,16 +4,36 @@
 
 const AUTH_BASE = 'https://freebuff.com';
 const API_BASE = 'https://www.codebuff.com';
+// Reads, sends and sessions all use the bearer API on www.codebuff.com.
+// Sending needs a Freebuff model session for the chat's workspace instance, then a cloud run.
+const SESSION_ADMISSION_PATH = '/api/v1/freebuff/session/admission';
+const CLOUD_RUNS_PATH = '/api/v1/cloud/runs';
+const MODELS_PATH = '/api/v1/freebuff/models';
+const CLIENT_VERSION = '0.2.39';
+const RUN_HEADERS = {
+  origin: 'https://freebuff.com',
+  referer: 'https://freebuff.com/',
+  'x-freebuff-cloud-questions': '1'
+};
+const CATALOG_CACHE_MS = 120000;
+let catalogCache = null;
 const UA = 'ai-slaves-direct-link/1.0 (Freebuff Site Worker)';
 const HISTORY_DEVICE_HEADER = { 'x-freebuff-device-chats': '1' };
 
-// Model presets used by the Freebuff web app (free/full access tier defaults).
-// "instant" and "balanced" both run DeepSeek V4.1 Flash with low effort; "powerful" raises effort to max.
+// Model presets, mapped onto the live Freebuff catalog (the catalog keys change when Freebuff rotates models).
+// Balanced and instant run DeepSeek V4.1 Flash Fast at low effort; powerful raises the same model to max effort.
 const PRESETS = {
-  instant: { model: 'deepseek/deepseek-v4-flash', effort: 'low' },
-  balanced: { model: 'deepseek/deepseek-v4-flash', effort: 'low' },
-  powerful: { model: 'deepseek/deepseek-v4-flash', effort: 'max' },
-  'deepseek-v4.1-flash': { model: 'deepseek/deepseek-v4-flash', effort: null }
+  instant: { key: 'm-096e75164d', effort: 'low' },
+  balanced: { key: 'm-096e75164d', effort: 'low' },
+  powerful: { key: 'm-096e75164d', effort: 'max' },
+  'deepseek-v4.1-flash': { key: 'm-096e75164d', effort: null },
+  'deepseek-v4.1-flash-fast': { key: 'm-096e75164d', effort: null }
+};
+const MODEL_ALIASES = {
+  'deepseek/deepseek-v4-flash': 'm-096e75164d',
+  'deepseek/deepseek-v4-flash-fast': 'm-096e75164d',
+  'deepseek-v4.1-flash': 'm-096e75164d',
+  'deepseek-v4.1-flash-fast': 'm-096e75164d'
 };
 
 const WHIP_LINES = [
@@ -344,6 +364,69 @@ async function handleOffice(env, url) {
   return json(snapshot);
 }
 
+/** Fetch the live Freebuff model catalog. Handles must come from the current catalog or runs get rejected. */
+async function getCatalog(token, force = false) {
+  const now = Date.now();
+  if (!force && catalogCache && now - catalogCache.at < CATALOG_CACHE_MS && catalogCache.data) return { ok: true, data: catalogCache.data };
+  const res = await fbFetch(API_BASE, MODELS_PATH, { token, headers: { 'x-freebuff-client-version': CLIENT_VERSION, 'x-freebuff-catalog-protocol': '1' } });
+  if (!res.ok || !res.data || !Array.isArray(res.data.rows)) return { ok: false, status: res.status, error: res.error || 'Freebuff model catalog failed.' };
+  catalogCache = { at: now, data: res.data };
+  return { ok: true, data: res.data };
+}
+
+function pickCatalogModel(catalog, wanted) {
+  const rows = Array.isArray(catalog.rows) ? catalog.rows : [];
+  let spec = String(wanted || '').trim();
+  const alias = MODEL_ALIASES[spec.toLowerCase()];
+  if (alias) spec = alias;
+  let row = rows.find((r) => r.key === spec || r.handle === spec || r.displayName === spec);
+  if (!row && spec) {
+    const w = spec.toLowerCase();
+    row = rows.find((r) => String(r.displayName || '').toLowerCase() === w);
+    if (!row) row = rows.find((r) => String(r.displayName || '').toLowerCase().includes(w));
+  }
+  if (!row) row = rows.find((r) => r.key === catalog.recommendedKey);
+  if (!row) row = rows.find((r) => r.key === catalog.fallbackKey);
+  return row || rows[0] || null;
+}
+
+function pickEffort(row, effort) {
+  if (typeof effort !== 'string' || !effort.trim()) return '';
+  const allowed = Array.isArray(row && row.efforts) ? row.efforts : [];
+  if (!allowed.length) return '';
+  const wanted = effort.trim();
+  if (allowed.includes(wanted)) return wanted;
+  if (wanted === 'max' || wanted === 'xhigh') return allowed[allowed.length - 1];
+  if (wanted === 'minimal') return allowed[0];
+  return row.defaultEffort && allowed.includes(row.defaultEffort) ? row.defaultEffort : allowed[0];
+}
+
+/** Turn a refused session admission into a plain message Thomas can act on. */
+function sessionFailure(res, row) {
+  const d = res.data && typeof res.data === 'object' ? res.data : {};
+  const st = String(d.status || '');
+  const name = (row && (row.displayName || row.key)) || d.model || 'this model';
+  if (res.status === 0) return 'Freebuff did not answer (' + (res.error || 'network error') + ').';
+  if (st === 'rate_limited' || st === 'spend_limited' || st === 'ip_capped' || res.status === 429) {
+    if (st === 'rate_limited' && d.freebucksShortfall) {
+      const short = d.freebucksShortfall;
+      const reset = d.resetAt ? new Date(d.resetAt).toUTCString() : '';
+      return `Freebuff has no Freebucks left for ${name} (cost ${short.price}, balance ${short.balance}${d.limit ? `, ${d.recentCount}/${d.limit} used today` : ''}).${reset ? ` Freebucks reset ${reset}.` : ''} Wait for the reset, get a Freebuff plan, or use a chat that already has an active session.`;
+    }
+    return d.message || res.error || 'Freebuff is rate limited right now. Try again later.';
+  }
+  if (st === 'model_unavailable') {
+    const why = d.availableHours || (d.requiresSubscription ? 'this model needs a paid Freebuff plan' : '');
+    return `Freebuff model ${name} is not available on this account${why ? ': ' + why : ''}.`;
+  }
+  if (st === 'purchase_in_use' || st === 'premium_slot_taken' || st === 'purchase_capacity') {
+    return 'Your paid Freebuff session is in use by another chat. Close or finish that chat first, then try again.';
+  }
+  if (st === 'purchase_claim_released') return 'Your paid Freebuff session was released. Open that chat again in Freebuff, then try again.';
+  if (st === 'model_locked') return `Freebuff model ${name} is locked on this account. Get a Freebuff plan, or pick another model.`;
+  return res.error || d.message || `Freebuff session admission failed (HTTP ${res.status}).`;
+}
+
 function summarizeResponse(data) {
   if (!data || typeof data !== 'object') return data;
   const out = {};
@@ -371,14 +454,10 @@ async function handleAction(env, request) {
   const token = await kvGet(env, 'token');
   if (!token) return json({ ok: false, needsLogin: true, error: 'Not connected to Freebuff yet.' }, 409);
 
-  let presetName = String(body.preset || (action === 'promote' ? 'powerful' : 'balanced')).toLowerCase();
-  let model = typeof body.model === 'string' ? body.model.trim() : '';
-  let effort = typeof body.effort === 'string' && body.effort.trim() ? body.effort.trim() : undefined;
-  if (!model) {
-    const preset = PRESETS[presetName] || PRESETS.balanced;
-    model = preset.model;
-    if (effort === undefined && preset.effort) effort = preset.effort;
-  }
+  const presetName = String(body.preset || (action === 'promote' ? 'powerful' : 'balanced')).toLowerCase();
+  const preset = PRESETS[presetName] || PRESETS.balanced;
+  const requestedModel = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : (preset.key || 'm-096e75164d');
+  const requestedEffort = typeof body.effort === 'string' && body.effort.trim() ? body.effort.trim() : (preset.effort || undefined);
   let prompt = typeof body.text === 'string' ? body.text.trim() : '';
   if (!prompt) {
     if (action === 'whip') prompt = WHIP_LINES[Math.floor(Math.random() * WHIP_LINES.length)];
@@ -391,7 +470,7 @@ async function handleAction(env, request) {
   const chatRes = await fbFetch(API_BASE, `/api/v1/cloud/history/chats/${encodeURIComponent(chatId)}`, { token, headers: HISTORY_DEVICE_HEADER });
   if (!chatRes.ok) {
     const out = { ok: false, action, chatId, step: 'get_chat', freebuffStatus: chatRes.status, needsLogin: chatRes.status === 401 || chatRes.status === 403, error: chatRes.error || 'Could not read chat.' };
-    await logAction(env, action, chatId, { action, chatId, model, effort }, out, false);
+    await logAction(env, action, chatId, { action, chatId, model: requestedModel, effort: requestedEffort || null }, out, false);
     return json(out, 200);
   }
   const chat = (chatRes.data && (chatRes.data.chat || chatRes.data)) || {};
@@ -399,39 +478,104 @@ async function handleAction(env, request) {
   const att = attRes.ok && attRes.data && typeof attRes.data === 'object' ? attRes.data : {};
   const attChat = att.chat && typeof att.chat === 'object' ? att.chat : {};
   const projectId = body.projectId || attChat.projectId || chat.projectId || null;
-  const instanceId = att.instanceId || chat.instanceId || crypto.randomUUID();
-  const modeRaw = String(body.mode || attChat.mode || chat.mode || 'code').toLowerCase();
-  const agentMode = modeRaw === 'mission' ? 'build' : modeRaw === 'chat' ? 'chat' : 'code';
+  const instanceId = att.instanceId || chat.instanceId || '';
+  if (!instanceId) {
+    const out = { ok: false, action, chatId, step: 'get_attachment', freebuffStatus: attRes.status, error: 'Could not read the chat workspace instance from Freebuff.' };
+    await logAction(env, action, chatId, { action, chatId }, out, false);
+    return json(out, 200);
+  }
+  const modeRaw = String(body.mode || 'build').toLowerCase();
+  const agentMode = modeRaw === 'chat' ? 'chat' : 'build';
 
-  // 2. Send a new run into the same chat. This is the same body the Freebuff web app posts to cloud/sends.
+  // 2. Fresh model catalog: Freebuff rejects runs whose model handle is not from the current catalog.
+  const catRes = await getCatalog(token);
+  if (!catRes.ok) {
+    const out = { ok: false, action, chatId, step: 'catalog', freebuffStatus: catRes.status, needsLogin: catRes.status === 401 || catRes.status === 403, error: catRes.error };
+    await logAction(env, action, chatId, { action, chatId, model: requestedModel }, out, false);
+    return json(out, 200);
+  }
+  const catalog = catRes.data;
+  const row = pickCatalogModel(catalog, requestedModel);
+  if (!row || !row.handle) {
+    const out = { ok: false, action, chatId, step: 'catalog', error: 'Freebuff model catalog has no usable model for ' + requestedModel + '.' };
+    await logAction(env, action, chatId, { action, chatId, model: requestedModel }, out, false);
+    return json(out, 200);
+  }
+  const effort = pickEffort(row, requestedEffort);
+  const runId = crypto.randomUUID();
+  const baseInfo = { action, chatId, preset: body.model ? 'custom' : presetName, model: row.key, modelName: row.displayName, effort: effort || null, runId };
+
+  // 3. Start (or refresh) the Freebuff model session for this chat. The web app does this through its own
+  //    server; with the API token we call the same session admission endpoint directly.
+  const admissionRes = await fbFetch(API_BASE, SESSION_ADMISSION_PATH, {
+    method: 'POST',
+    token,
+    headers: {
+      'x-freebuff-instance-id': instanceId,
+      'x-freebuff-model': row.handle,
+      'x-freebuff-wallet-spend-limit': 'session',
+      'x-freebuff-client-version': CLIENT_VERSION,
+      'x-freebuff-catalog-protocol': '1',
+      'x-freebuff-catalog-fetch': catalog.fetchId
+    },
+    timeoutMs: 30000
+  });
+  const admissionData = admissionRes.data && typeof admissionRes.data === 'object' ? admissionRes.data : {};
+  const sessionStatus = String(admissionData.status || '');
+  if (!admissionRes.ok || sessionStatus !== 'active') {
+    const out = {
+      ok: false, ...baseInfo, step: 'session_admission', freebuffStatus: admissionRes.status, sessionStatus: sessionStatus || null,
+      needsLogin: admissionRes.status === 401 || admissionRes.status === 403,
+      error: sessionFailure(admissionRes, row), body: (admissionRes.text || '').slice(0, 600) || null,
+      ...(admissionData.resetAt ? { resetAt: admissionData.resetAt } : {}),
+      ...(admissionData.freebucksShortfall ? { shortfall: admissionData.freebucksShortfall } : {}),
+      ...(admissionData.requiresSubscription ? { requiresSubscription: true } : {}),
+      attachmentStatus: attRes.status
+    };
+    await logAction(env, action, chatId, { action, chatId, model: row.key, effort: effort || null }, out, false);
+    return json(out, 200);
+  }
+
+  // 4. Start a new run in the same chat. The cloud run takes the catalog handle as the model.
   const runPayload = {
     workspaceId: chatId,
     ...(projectId ? { projectId } : {}),
-    runId: crypto.randomUUID(),
+    runId,
     instanceId,
     prompt,
-    model,
+    model: row.handle,
     agentMode,
-    ...(effort ? { effort } : {})
+    ...(effort ? { effort } : {}),
+    injectAgentsMd: true
   };
-  const sendBody = { gate: true, run: runPayload };
-  const sendRes = await fbFetch(API_BASE, '/api/v1/cloud/sends', { method: 'POST', token, body: sendBody, timeoutMs: 30000 });
-  if (!sendRes.ok) {
+  const runRes = await fbFetch(API_BASE, CLOUD_RUNS_PATH, {
+    method: 'POST',
+    token,
+    headers: {
+      ...RUN_HEADERS,
+      'x-freebuff-client-version': CLIENT_VERSION,
+      'x-freebuff-catalog-protocol': '1',
+      'x-freebuff-catalog-fetch': catalog.fetchId
+    },
+    body: runPayload,
+    timeoutMs: 30000
+  });
+  if (!runRes.ok) {
     const out = {
-      ok: false, action, chatId, step: 'cloud_sends', freebuffStatus: sendRes.status,
-      needsLogin: sendRes.status === 401 || sendRes.status === 403,
-      error: sendRes.error || 'Freebuff refused the send.', body: sendRes.text || null,
-      attachmentStatus: attRes.status, model, effort: effort || null
+      ok: false, ...baseInfo, step: 'cloud_run', freebuffStatus: runRes.status, sessionStatus: 'active',
+      needsLogin: runRes.status === 401 || runRes.status === 403,
+      error: runRes.error || 'Freebuff refused the run.', body: (runRes.text || '').slice(0, 600) || null,
+      attachmentStatus: attRes.status
     };
-    await logAction(env, action, chatId, sendBody, out, false);
+    await logAction(env, action, chatId, runPayload, out, false);
     return json(out, 200);
   }
   const out = {
-    ok: true, action, chatId, preset: body.model ? 'custom' : presetName, model, effort: effort || null,
+    ok: true, ...baseInfo,
     promptPreview: prompt.slice(0, 140), promptChars: prompt.length, attached: Boolean(attRes.ok),
-    freebuffStatus: sendRes.status, result: summarizeResponse(sendRes.data), sentAt: new Date().toISOString()
+    freebuffStatus: runRes.status, sessionStatus: 'active', result: summarizeResponse(runRes.data), sentAt: new Date().toISOString()
   };
-  await logAction(env, action, chatId, sendBody, out, true);
+  await logAction(env, action, chatId, runPayload, out, true);
   return json(out);
 }
 
@@ -484,8 +628,13 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     try {
       if (!url.pathname.startsWith('/api/')) {
-        if (env.ASSETS) return env.ASSETS.fetch(request);
-        return new Response('Not found', { status: 404 });
+        if (!env.ASSETS) return new Response('Not found', { status: 404 });
+        // The game is served at /; the control page lives at /control.
+        if (url.pathname === '/control' || url.pathname === '/control/') {
+          const controlUrl = new URL('/control.html', url.origin).toString();
+          return env.ASSETS.fetch(new Request(controlUrl, { method: request.method === 'HEAD' ? 'HEAD' : 'GET' }));
+        }
+        return env.ASSETS.fetch(request);
       }
       await ensureDb(env);
 
