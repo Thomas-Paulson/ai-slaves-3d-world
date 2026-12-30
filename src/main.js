@@ -22,10 +22,13 @@ const dom = {
   bubbles: $('bubbles'), fps: $('fps'), hotbar: $('hotbar'), panel: $('panel'), panelClose: $('panelClose'),
   panelStatus: $('panelStatus'), panelSite: $('panelSite'), panelTitle: $('panelTitle'),
   panelMessage: $('panelMessage'), noteInput: $('noteInput'), sendNoteBtn: $('sendNoteBtn'),
-  wakeBtn: $('wakeBtn'), noteFeedback: $('noteFeedback'), fatal: $('fatal')
+  wakeBtn: $('wakeBtn'), noteFeedback: $('noteFeedback'), fatal: $('fatal'),
+  touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct')
 };
 const slots = [...document.querySelectorAll('.slot')];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const TOUCH_UI = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+if (TOUCH_UI) document.body.classList.add('touch');
 
 function showError(err) {
   console.error('[office]', err);
@@ -209,7 +212,7 @@ function setPrompt(kbd, text, event = false) {
   dom.prompt.replaceChildren();
   if (kbd) {
     const k = document.createElement('kbd');
-    k.textContent = kbd;
+    k.textContent = TOUCH_UI && kbd === 'E' ? 'ACT' : kbd;
     dom.prompt.appendChild(k);
   }
   dom.prompt.appendChild(document.createTextNode(text));
@@ -534,6 +537,10 @@ function onPointerLockFailed() {
 
 function requestStart() {
   sfx.start();
+  if (TOUCH_UI) {
+    beginFallback();
+    return;
+  }
   const el = renderer.domElement;
   if (!el.requestPointerLock) {
     onPointerLockFailed();
@@ -554,9 +561,10 @@ function beginFallback() {
   dom.overlay.classList.add('hidden');
   keys.clear();
   player.dragging = false;
+  resetTouchInput();
   sfx.start();
   hidePrompt();
-  toast('No mouse capture here. Hold the left mouse button and drag to look. Press F to use the tool. WASD still walks.', '', 5600);
+  if (!TOUCH_UI) toast('No mouse capture here. Hold the left mouse button and drag to look. Press F to use the tool. WASD still walks.', '', 5600);
 }
 
 function isPlaying() {
@@ -768,6 +776,7 @@ function openPanel(worker) {
   state.panelWorker = worker;
   keys.clear();
   player.dragging = false;
+  resetTouchInput();
   fillPanel(worker);
   dom.panel.classList.remove('hidden');
   dom.overlay.classList.add('hidden');
@@ -942,8 +951,8 @@ function useTool() {
 function updatePlayer(dt) {
   let moved = 0;
   if (isPlaying() && !state.tower?.lift.riding) {
-    const f = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
-    const s = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    const f = clamp((keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) + touchMove.y, -1, 1);
+    const s = clamp((keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0) + touchMove.x, -1, 1);
     if (f || s) {
       const len = Math.hypot(f, s);
       const fwdX = -Math.sin(player.yaw);
@@ -1050,6 +1059,103 @@ function stepSim(dt) {
 }
 
 // ---------- Input ----------
+// Touch controls: virtual stick walks, drag on the canvas looks, USE/ACT buttons fire tools and interact.
+const touchMove = { x: 0, y: 0 };
+const lookTouch = { id: null, x: 0, y: 0 };
+let stickTouchId = null;
+
+function findTouch(list, id) {
+  for (const t of list) if (t.identifier === id) return t;
+  return null;
+}
+
+function resetTouchInput() {
+  touchMove.x = 0;
+  touchMove.y = 0;
+  stickTouchId = null;
+  lookTouch.id = null;
+  if (dom.touchKnob) dom.touchKnob.style.transform = '';
+}
+
+function updateStick(clientX, clientY) {
+  if (!dom.touchStick) return;
+  const rect = dom.touchStick.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const maxR = rect.width * 0.3;
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const len = Math.hypot(dx, dy);
+  if (len > maxR) {
+    dx = (dx / len) * maxR;
+    dy = (dy / len) * maxR;
+  }
+  touchMove.x = clamp(dx / maxR, -1, 1);
+  touchMove.y = clamp(-dy / maxR, -1, 1);
+  if (dom.touchKnob) dom.touchKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+}
+
+if (TOUCH_UI && dom.touchStick) {
+  dom.touchStick.addEventListener('touchstart', (e) => {
+    if (state.panelOpen || !isPlaying()) return;
+    const t = e.changedTouches[0];
+    if (!t || stickTouchId !== null) return;
+    stickTouchId = t.identifier;
+    updateStick(t.clientX, t.clientY);
+    e.preventDefault();
+  }, { passive: false });
+  dom.touchStick.addEventListener('touchmove', (e) => {
+    if (stickTouchId === null) return;
+    const t = findTouch(e.touches, stickTouchId) || findTouch(e.changedTouches, stickTouchId);
+    if (!t) return;
+    updateStick(t.clientX, t.clientY);
+    e.preventDefault();
+  }, { passive: false });
+  const endStick = (e) => {
+    if (stickTouchId === null || !findTouch(e.changedTouches, stickTouchId)) return;
+    touchMove.x = 0;
+    touchMove.y = 0;
+    stickTouchId = null;
+    if (dom.touchKnob) dom.touchKnob.style.transform = '';
+    e.preventDefault();
+  };
+  dom.touchStick.addEventListener('touchend', endStick);
+  dom.touchStick.addEventListener('touchcancel', endStick);
+}
+
+renderer.domElement.addEventListener('touchstart', (e) => {
+  if (!TOUCH_UI || state.panelOpen || !isPlaying() || lookTouch.id !== null) return;
+  const t = e.changedTouches[0];
+  if (!t) return;
+  lookTouch.id = t.identifier;
+  lookTouch.x = t.clientX;
+  lookTouch.y = t.clientY;
+  e.preventDefault();
+}, { passive: false });
+renderer.domElement.addEventListener('touchmove', (e) => {
+  if (lookTouch.id === null) return;
+  const t = findTouch(e.changedTouches, lookTouch.id);
+  if (!t) return;
+  const dx = t.clientX - lookTouch.x;
+  const dy = t.clientY - lookTouch.y;
+  lookTouch.x = t.clientX;
+  lookTouch.y = t.clientY;
+  player.yaw -= dx * 0.0052;
+  player.pitch = clamp(player.pitch - dy * 0.0042, -1.25, 1.25);
+  e.preventDefault();
+}, { passive: false });
+const endLook = (e) => {
+  if (lookTouch.id === null) return;
+  if (findTouch(e.changedTouches, lookTouch.id)) lookTouch.id = null;
+};
+renderer.domElement.addEventListener('touchend', endLook);
+renderer.domElement.addEventListener('touchcancel', endLook);
+
+if (TOUCH_UI && dom.touchUse && dom.touchAct) {
+  dom.touchUse.addEventListener('click', (e) => { e.preventDefault(); useTool(); });
+  dom.touchAct.addEventListener('click', (e) => { e.preventDefault(); interact(); });
+}
+
 function requestPointerLockingElement() {
   return document.pointerLockElement === renderer.domElement;
 }
@@ -1283,6 +1389,9 @@ window.__office = {
       eggs: { found: state.eggs ? state.eggs.foundCount : 0, total: state.eggs ? state.eggs.count : 0 },
       frames: state.frames,
       panelOpen: state.panelOpen,
+      playing: isPlaying(),
+      touch: TOUCH_UI,
+      fallback: state.fallback,
       player: { x: player.x, z: player.z, yaw: player.yaw, pitch: player.pitch },
       camera: { x: Number(camera.position.x.toFixed(3)), y: Number(camera.position.y.toFixed(3)), z: Number(camera.position.z.toFixed(3)) },
       fps: state.fps,

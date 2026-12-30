@@ -630,6 +630,66 @@ kbd {
   white-space: pre-wrap;
 }
 
+/* Touch controls: hidden on desktop, shown only on touch devices. */
+#touchControls { display: none; }
+body.touch #touchControls { display: block; }
+body.touch #hintStrip { display: none; }
+body.touch #game canvas { touch-action: none; }
+#touchStick {
+  position: absolute;
+  left: 18px;
+  bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: rgba(31, 35, 64, 0.35);
+  border: 3px solid rgba(255, 250, 240, 0.85);
+  box-shadow: 0 4px 0 rgba(31, 35, 64, 0.28);
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#touchKnob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 3px solid var(--ink);
+  box-shadow: 0 3px 0 rgba(31, 35, 64, 0.35);
+  pointer-events: none;
+  will-change: transform;
+}
+#touchActions {
+  position: absolute;
+  right: 18px;
+  bottom: calc(124px + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  pointer-events: auto;
+}
+.touch-btn {
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-weight: 900;
+  font-size: 13px;
+  letter-spacing: 0.6px;
+  box-shadow: 0 4px 0 rgba(31, 35, 64, 0.6);
+  cursor: pointer;
+}
+.touch-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 rgba(31, 35, 64, 0.6); }
+#touchAct { background: var(--orange); color: #fff; }
+
 @media (max-width: 760px) {
   .controls { grid-template-columns: 1fr; }
   #hintStrip { display: none; }
