@@ -1,0 +1,31 @@
+name: assemble
+on:
+  push:
+    paths:
+      - 'parts/**'
+permissions:
+  contents: write
+jobs:
+  assemble:
+    if: github.ref == 'refs/heads/freebuff/8af9e08c5f9481efc91e3436'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/8af9e08c5f9481efc91e3436
+          fetch-depth: 0
+      - name: Join parts
+        run: |
+          set -e
+          for f in parts/tower.1 parts/tower.2 parts/tower.3 parts/main.1 parts/main.2 parts/main.3; do
+            if [ ! -f "$f" ]; then echo "missing $f"; exit 0; fi
+          done
+          cat parts/tower.1 parts/tower.2 parts/tower.3 > src/tower.js
+          cat parts/main.1 parts/main.2 parts/main.3 > src/main.js
+          rm -rf parts
+          rm -f .github/workflows/assemble.yml
+          git config user.name Buffy
+          git config user.email noreply@freebuff.com
+          git add -A
+          git commit -m "Assemble tower.js and main.js from parts"
+          git push origin HEAD:freebuff/8af9e08c5f9481efc91e3436
