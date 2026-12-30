@@ -1,0 +1,33 @@
+name: live-feed-upload
+on:
+  push:
+    branches:
+      - freebuff/8af9e08c5f9481efc91e3436
+permissions:
+  contents: write
+jobs:
+  apply-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/8af9e08c5f9481efc91e3436
+          fetch-depth: 1
+      - name: Apply staged ground-floor update
+        run: |
+          set -euo pipefail
+          cat .upload-tmp/part.00 .upload-tmp/part.1 .upload-tmp/part.2 > /tmp/office.b64
+          test "$(tr -d '\n' < /tmp/office.b64 | sha256sum | cut -d' ' -f1)" = "2c93a530c6d261e19c768fbd1b8ed0a5f46c1aa45b3b27a53182d81971826137"
+          base64 -d /tmp/office.b64 > /tmp/patch.gz
+          test "$(sha256sum /tmp/patch.gz | cut -d' ' -f1)" = "cf90978637d84376cce617e258967303638865cd9bebf36fb4f30720e12db925"
+          gunzip -c /tmp/patch.gz > /tmp/patch.diff
+          test "$(sha256sum /tmp/patch.diff | cut -d' ' -f1)" = "3ec2a657404f475444f7d79d451c160cc7a9f10d0e7943c046b73a2401c4d2eb"
+          git apply --check /tmp/patch.diff
+          git apply /tmp/patch.diff
+          sha256sum -c .upload-tmp/SHA256SUMS
+          rm -rf .upload-tmp .github/workflows/live-feed-upload.yml
+          git config user.name "Buffy"
+          git config user.email "buffy@freebuff.local"
+          git add -A
+          git commit -m "Add ground-floor corridor signs, the game launcher screen and the game shop"
+          git push origin HEAD:refs/heads/freebuff/8af9e08c5f9481efc91e3436
