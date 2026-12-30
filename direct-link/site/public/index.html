@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AI Slaves Direct Link</title>
+  <style>
+    :root { color-scheme: light; }
+    body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; margin: 2rem auto; max-width: 860px; padding: 0 1rem 3rem; line-height: 1.45; color: #17202a; background: #f7f8fa; }
+    h1 { margin-bottom: 0.2rem; }
+    .sub { color: #5a6675; margin-top: 0; }
+    .card { background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 1rem 1.2rem; margin: 1rem 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+    button, .btn { font-size: 1rem; padding: 0.55rem 0.95rem; border-radius: 9px; border: 1px solid #2456d6; background: #2456d6; color: #fff; cursor: pointer; text-decoration: none; display: inline-block; font-weight: 600; }
+    button.ghost { background: #fff; color: #2456d6; }
+    button.small { font-size: 0.85rem; padding: 0.35rem 0.6rem; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    code, pre { background: #eef1f5; padding: 0.15rem 0.35rem; border-radius: 5px; word-break: break-all; }
+    pre { padding: 0.7rem; overflow: auto; white-space: pre-wrap; }
+    .ok { color: #116b2f; } .bad { color: #a81a1a; } .muted { color: #5a6675; }
+    .pill { border-radius: 999px; padding: 0.1rem 0.55rem; font-size: 0.8rem; font-weight: 700; text-transform: uppercase; }
+    .working { background: #dff1ff; color: #0b5cad; } .done { background: #dff5e5; color: #116b2f; } .failed { background: #ffe2e2; color: #a81a1a; } .waiting { background: #fff2cc; color: #7a5600; } .idle { background: #eceff3; color: #475569; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: 0.45rem 0.4rem; border-bottom: 1px solid #e6eaef; vertical-align: middle; }
+    th { font-size: 0.8rem; color: #5a6675; text-transform: uppercase; letter-spacing: 0.03em; }
+    .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85rem; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>AI Slaves Direct Link</h1>
+  <p class="sub">A Freebuff Site backend that reads Thomas's Freebuff chats and sends real messages, with no assistant in the loop.</p>
+
+  <div class="card" id="statusCard">
+    <div class="row"><strong>1. Connection</strong><span id="connBadge" class="pill idle">checking</span></div>
+    <p id="connText" class="muted">Checking for a saved Freebuff sign-in…</p>
+    <div class="row" id="connectRow">
+      <button id="startBtn" type="button">Connect Freebuff (one sign-in)</button>
+      <a id="loginLink" class="btn hidden" target="_blank" rel="noopener">Open Freebuff sign-in on your phone</a>
+      <button id="refreshBtn" class="ghost hidden" type="button">Refresh now</button>
+      <button id="forgetBtn" class="ghost small hidden" type="button">Disconnect</button>
+    </div>
+    <p id="connectNote" class="muted"></p>
+  </div>
+
+  <div class="card hidden" id="keyCard">
+    <div class="row"><strong>2. Office key</strong></div>
+    <p class="muted">The game page sends this key with every request. It stays in your browser only. Keep it secret.</p>
+    <p><code id="keyText" class="mono"></code></p>
+    <p class="muted">Office endpoint: <code id="officeUrl" class="mono"></code></p>
+  </div>
+
+  <div class="card hidden" id="officeCard">
+    <div class="row"><strong>3. Live chat list</strong><span id="officeSummary" class="muted"></span></div>
+    <div id="officeError" class="bad"></div>
+    <div id="officeList"></div>
+  </div>
+
+  <div class="card hidden" id="resultCard">
+    <strong>Last action result</strong>
+    <pre id="resultBox"></pre>
+  </div>
+
+  <p class="muted">Endpoints: <code>/api/health</code> <code>/api/auth/start</code> <code>/api/auth/status</code> <code>/api/office</code> <code>/api/action</code> <code>/api/me</code> <code>/api/debug</code></p>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const store = {
+      get key() { try { return localStorage.getItem('directOfficeKey') || ''; } catch { return ''; } },
+      set key(v) { try { v ? localStorage.setItem('directOfficeKey', v) : localStorage.removeItem('directOfficeKey'); } catch {} }
+    };
+    let loginState = null;
+    let pollTimer = null;
+
+    async function api(path, opts = {}) {
+      const headers = { ...(opts.headers || {}) };
+      if (opts.body !== undefined) headers['content-type'] = 'application/json';
+      const key = opts.key !== undefined ? opts.key : store.key;
+      if (key) headers['x-office-key'] = key;
+      const res = await fetch(path, { ...opts, headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+      let data = null;
+      try { data = await res.json(); } catch {}
+      return { status: res.status, data };
+    }
+
+    function setConn(state, text) {
+      const badge = $('connBadge');
+      badge.className = 'pill ' + (state === 'connected' ? 'done' : state === 'pending' ? 'waiting' : state === 'error' ? 'failed' : 'idle');
+      badge.textContent = state;
+      $('connText').textContent = text;
+    }
+
+    async function refreshMe() {
+      if (!store.key) {
+        // Resume the same pending sign-in after a page refresh, so an approved link still completes.
+        let saved = null;
+        try { saved = JSON.parse(sessionStorage.getItem('directLogin') || 'null'); } catch {}
+        if (saved && saved.sessionId && saved.pollSecret && saved.loginUrl && (!saved.expiresAt || Date.now() < saved.expiresAt - 5000)) {
+          showLogin(saved, true);
+        } else {
+          const start = await api('/api/auth/start', { method: 'POST', body: {}, key: '' });
+          if (start.data && start.data.ok) showLogin(start.data, true);
+          else setConn('idle', 'Not connected yet. Press Connect Freebuff.');
+        }
+        $('refreshBtn').classList.add('hidden');
+        return;
+      }
+      const me = await api('/api/me');
+      if (me.status === 200 && me.data && me.data.connected) {
+        const u = me.data.user || {};
+        setConn('connected', 'Connected as ' + (u.name || u.email || 'Freebuff user') + (u.email ? ' (' + u.email + ')' : '') + '.');
+        $('startBtn').classList.add('hidden');
+        $('refreshBtn').classList.remove('hidden');
+        $('forgetBtn').classList.remove('hidden');
+        $('loginLink').classList.add('hidden');
+        $('keyCard').classList.remove('hidden');
+        $('officeCard').classList.remove('hidden');
+        $('keyText').textContent = me.data.officeKey;
+        $('officeUrl').textContent = location.origin + '/api/office?key=' + me.data.officeKey;
+        loadOffice();
+      } else {
+        // Saved key is stale or disconnected: remove it and offer sign-in again.
+        store.key = '';
+        setConn('idle', 'Not connected yet. Press Connect Freebuff.');
+        $('startBtn').classList.remove('hidden');
+        $('startBtn').disabled = false;
+        $('refreshBtn').classList.add('hidden');
+        $('forgetBtn').classList.add('hidden');
+        $('keyCard').classList.add('hidden');
+        $('officeCard').classList.add('hidden');
+      }
+    }
+
+    function showLogin(data, auto) {
+      loginState = data;
+      try { sessionStorage.setItem('directLogin', JSON.stringify({ sessionId: data.sessionId, pollSecret: data.pollSecret, loginUrl: data.loginUrl, expiresAt: data.expiresAt })); } catch {}
+      setConn('pending', auto ? 'Ready to connect. Open the Freebuff sign-in link below on your phone, sign in, and approve.' : 'Open the Freebuff sign-in link below on your phone, sign in, and approve.');
+      $('loginLink').href = data.loginUrl;
+      $('loginLink').classList.remove('hidden');
+      $('startBtn').classList.add('hidden');
+      $('connectNote').textContent = 'Waiting for approval… The page checks every 2 seconds. The link is valid for one hour.';
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(pollLogin, 2000);
+      pollLogin();
+    }
+
+    async function pollLogin() {
+      if (!loginState) return;
+      const { sessionId, pollSecret } = loginState;
+      const res = await api('/api/auth/status?sessionId=' + encodeURIComponent(sessionId) + '&secret=' + encodeURIComponent(pollSecret), { key: '' });
+      const d = res.data || {};
+      if (d.status === 'done' && d.officeKey) {
+        clearInterval(pollTimer); pollTimer = null;
+        try { sessionStorage.removeItem('directLogin'); } catch {}
+        store.key = d.officeKey;
+        $('loginLink').classList.add('hidden');
+        $('connectNote').textContent = 'Signed in. Token saved on this Freebuff Site.';
+        await refreshMe();
+      } else if (d.status === 'expired') {
+        clearInterval(pollTimer); pollTimer = null;
+        try { sessionStorage.removeItem('directLogin'); } catch {}
+        setConn('failed', 'The sign-in link expired. Press Connect Freebuff to get a new one.');
+        $('startBtn').classList.remove('hidden');
+        $('startBtn').disabled = false;
+        $('loginLink').classList.add('hidden');
+        $('connectNote').textContent = '';
+      } else if (!res.status || res.status >= 500) {
+        setConn('error', 'Waiting for Freebuff… (' + (d.message || d.error || res.status) + ')');
+      }
+    }
+
+    async function startConnect() {
+      $('startBtn').disabled = true;
+      setConn('pending', 'Getting a sign-in link from Freebuff…');
+      const res = await api('/api/auth/start', { method: 'POST', body: {}, key: '' });
+      if (res.data && res.data.ok) showLogin(res.data, false);
+      else { setConn('error', 'Could not start sign-in: ' + (res.data && res.data.message ? res.data.message : 'HTTP ' + res.status)); $('startBtn').disabled = false; }
+    }
+
+    function pill(status) {
+      const span = document.createElement('span');
+      span.className = 'pill ' + status;
+      span.textContent = status;
+      return span;
+    }
+
+    async function loadOffice() {
+      $('officeError').textContent = '';
+      $('officeSummary').textContent = 'Loading…';
+      const res = await api('/api/office');
+      const d = res.data || {};
+      if (!d.reachable) {
+        $('officeSummary').textContent = '';
+        $('officeError').textContent = d.error || 'Could not read Freebuff chats.';
+        $('officeList').innerHTML = '';
+        return;
+      }
+      const total = (d.projects || []).reduce((n, p) => n + p.chats.length, 0);
+      $('officeSummary').textContent = (d.projects || []).length + ' projects, ' + total + ' chats' + (d.stale ? ' (cached)' : '') + ' · updated ' + new Date(d.updatedAt).toLocaleTimeString();
+      if (d.warning) $('officeError').textContent = d.warning;
+      const root = $('officeList');
+      root.innerHTML = '';
+      for (const p of d.projects || []) {
+        const wrap = document.createElement('div');
+        wrap.style.marginTop = '0.9rem';
+        const h = document.createElement('div');
+        h.innerHTML = '<strong>' + escapeHtml(p.name) + '</strong> <span class="muted">' + (p.local ? 'PC' : 'Cloud') + ' · ' + p.chats.length + ' chats</span>';
+        wrap.appendChild(h);
+        const table = document.createElement('table');
+        table.innerHTML = '<thead><tr><th>Chat</th><th>Status</th><th>Action</th></tr></thead>';
+        const tbody = document.createElement('tbody');
+        for (const c of p.chats) {
+          const tr = document.createElement('tr');
+          const td1 = document.createElement('td');
+          td1.textContent = c.title;
+          const td2 = document.createElement('td');
+          td2.appendChild(pill(c.status));
+          const td3 = document.createElement('td');
+          td3.className = 'row';
+          const b1 = document.createElement('button'); b1.className = 'small'; b1.textContent = 'Whip'; b1.onclick = () => doAction('whip', c, p, b1);
+          const b2 = document.createElement('button'); b2.className = 'small ghost'; b2.textContent = 'Promote'; b2.onclick = () => doAction('promote', c, p, b2);
+          td3.append(b1, b2);
+          tr.append(td1, td2, td3);
+          tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        wrap.appendChild(table);
+        root.appendChild(wrap);
+      }
+      if (!(d.projects || []).length) root.innerHTML = '<p class="muted">No chats came back from Freebuff for this account yet.</p>';
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+    }
+
+    async function doAction(action, chat, project, btn) {
+      if (action === 'promote' && !confirm('Send a real message and continue "' + chat.title + '" on Powerful (DeepSeek V4.1 Flash, max effort)?')) return;
+      btn.disabled = true;
+      const res = await api('/api/action', { method: 'POST', body: { action, chatId: chat.id, projectId: project.projectId || undefined, ...(action === 'promote' ? { preset: 'powerful' } : {}) } });
+      btn.disabled = false;
+      $('resultCard').classList.remove('hidden');
+      $('resultBox').textContent = JSON.stringify({ httpStatus: res.status, ...res.data }, null, 2);
+      setTimeout(loadOffice, 1500);
+    }
+
+    $('startBtn').addEventListener('click', startConnect);
+    $('refreshBtn').addEventListener('click', loadOffice);
+    $('forgetBtn').addEventListener('click', async () => {
+      if (!confirm('Disconnect this site from Freebuff? The saved token is deleted.')) return;
+      await api('/api/disconnect', { method: 'POST', body: {} });
+      store.key = '';
+      location.reload();
+    });
+    refreshMe();
+  </script>
+</body>
+</html>
