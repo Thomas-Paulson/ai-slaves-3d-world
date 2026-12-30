@@ -1,0 +1,179 @@
+--- a/src/bridge.js
++++ b/src/bridge.js
+@@ -6,6 +6,25 @@
+ export const LIVE_FEED_PATH = 'live/freebuff.json';
+ export const LIVE_FEED_REFRESH_MS = 30000;
+ 
++// Direct Link (optional): a hosted Freebuff Site that reads and sends through Freebuff's own API.
++// Turn it on once with ?direct=https://your-site.freebuff.site&directkey=OFFICE_KEY
++// The game remembers both values in localStorage. ?demo=1 still forces the demo office.
++function readDirectConfig() {
++  let url = params.get('direct') || window.BUFFY_DIRECT_URL || '';
++  let key = params.get('directkey') || window.BUFFY_DIRECT_KEY || '';
++  try {
++    if (params.get('direct')) localStorage.setItem('directOfficeUrl', params.get('direct'));
++    else if (!url) url = localStorage.getItem('directOfficeUrl') || '';
++    if (params.get('directkey')) localStorage.setItem('directOfficeKey', params.get('directkey'));
++    else if (!key) key = localStorage.getItem('directOfficeKey') || '';
++  } catch { /* localStorage can be blocked */ }
++  return { url: String(url || '').replace(/\/+$/, ''), key: String(key || '') };
++}
++const directConfig = readDirectConfig();
++export const DIRECT_URL = directConfig.url;
++export const DIRECT_KEY = directConfig.key;
++export const DIRECT_MODE = Boolean(DIRECT_URL);
++
+ function chat(id, title, status, lastMessage) {
+   return { id, title, status, lastMessage, url: '', active: false };
+ }
+@@ -107,8 +126,57 @@
+   }
+ }
+ 
++async function directRequest(path, options = {}, timeoutMs = 12000) {
++  const headers = { ...(options.headers || {}) };
++  if (DIRECT_KEY) headers['x-office-key'] = DIRECT_KEY;
++  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
++  return fetchWithTimeout(`${DIRECT_URL}${path}`, { ...options, headers }, timeoutMs);
++}
++
++/** Read the live office from the hosted Direct Link site. Never throws. */
++async function fetchDirectOffice() {
++  if (FORCE_DEMO) return { ok: false, projects: [], updatedAt: 0, error: 'Demo mode is on.' };
++  try {
++    const res = await directRequest('/api/office', {}, 12000);
++    const data = await res.json().catch(() => ({}));
++    if (data && data.needsLogin) return { ok: false, projects: [], updatedAt: 0, error: data.error || 'Direct Link needs a Freebuff sign-in.' };
++    if (data && data.reachable === false) return { ok: false, projects: [], updatedAt: 0, error: data.error || 'Direct Link could not read Freebuff.' };
++    if (!res.ok && !Array.isArray(data.projects)) throw new Error(data.message || data.error || `Direct Link answered ${res.status}`);
++    const projects = normalizeProjects((Array.isArray(data.projects) ? data.projects : []).map((p) => ({
++      ...p,
++      site: (p && p.site) || 'freebuff',
++      siteLabel: (p && p.siteLabel) || 'Freebuff'
++    })));
++    if (!projects.length) return { ok: false, projects: [], updatedAt: 0, error: 'Direct Link has no chats.' };
++    const parsed = Date.parse(data.updatedAt || '');
++    return { ok: true, source: 'freebuff', label: 'Freebuff', projects, updatedAt: Number.isFinite(parsed) ? parsed : Date.now(), error: '' };
++  } catch (err) {
++    return { ok: false, projects: [], updatedAt: 0, error: err && err.message ? err.message : 'Direct Link is unreachable.' };
++  }
++}
++
++/** Send a real action (whip, promote or message) to a Freebuff chat through Direct Link. Never throws. */
++export async function sendAction({ action, chatId, text, preset, model, effort } = {}) {
++  if (FORCE_DEMO) return { ok: false, error: 'Demo mode is on.' };
++  if (!DIRECT_MODE) return { ok: false, error: 'Direct Link is not set up.' };
++  try {
++    const body = { action, chatId };
++    if (text) body.text = text;
++    if (preset) body.preset = preset;
++    if (model) body.model = model;
++    if (effort) body.effort = effort;
++    const res = await directRequest('/api/action', { method: 'POST', body: JSON.stringify(body) }, 25000);
++    const data = await res.json().catch(() => ({}));
++    if (!res.ok || !data.ok) return { ok: false, error: data.error || data.message || `Direct Link answered ${res.status}.`, result: data };
++    return { ok: true, result: data };
++  } catch (err) {
++    return { ok: false, error: err && err.message ? err.message : 'Direct Link is unreachable.' };
++  }
++}
++
+ /** Read the live Freebuff chat feed from this site. Never throws. */
+ export async function fetchLiveFeed() {
++  if (DIRECT_MODE) return fetchDirectOffice();
+   if (FORCE_DEMO) return { ok: false, projects: [], updatedAt: 0, error: 'Demo mode is on.' };
+   try {
+     // A time stamp also gets past caches that hold on to the file for a few minutes.
+@@ -160,6 +228,10 @@
+ 
+ /** Send a note from the desk panel to the bridge. Never throws. */
+ export async function sendNote({ chatId, text }) {
++  if (DIRECT_MODE) {
++    const res = await sendAction({ action: 'message', chatId, text });
++    return res.ok ? { ok: true, entry: res.result, duplicate: false } : { ok: false, error: res.error };
++  }
+   try {
+     const res = await fetchWithTimeout(`${BRIDGE_URL}/note`, {
+       method: 'POST',
+--- a/src/main.js
++++ b/src/main.js
+@@ -6,7 +6,7 @@
+ import { Worker, WORKER_QUIPS } from './worker.js';
+ import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
+ import { Sfx } from './audio.js';
+-import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS } from './bridge.js';
++import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS, DIRECT_MODE, sendAction } from './bridge.js';
+ import { createLightingRig } from './lighting.js';
+ import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT } from './tower.js';
+ import { EggSystem } from './eggs.js';
+@@ -540,7 +540,7 @@
+     // 1. Live feed from this site, on load and every 30 seconds.
+     const now = Date.now();
+     if (initial || now >= state.nextFeedAt) {
+-      state.nextFeedAt = Date.now() + LIVE_FEED_REFRESH_MS;
++      state.nextFeedAt = Date.now() + (DIRECT_MODE ? 8000 : LIVE_FEED_REFRESH_MS);
+       const feed = await fetchLiveFeed();
+       if (feed.ok) {
+         state.feedUpdatedAt = feed.updatedAt;
+@@ -896,7 +896,7 @@
+     sfx.error();
+     return;
+   }
+-  if (state.badgeMode === 'feed') {
++  if (state.badgeMode === 'feed' && !DIRECT_MODE) {
+     dom.noteFeedback.textContent = 'The Freebuff live feed is read-only. Notes need this PC bridge and the userscript.';
+     dom.noteFeedback.className = 'note-feedback bad';
+     sfx.error();
+@@ -909,11 +909,13 @@
+   if (res.ok) {
+     dom.noteFeedback.textContent = res.duplicate
+       ? 'That note is already waiting for delivery.'
+-      : 'Note queued. The userscript will deliver it when this chat is open in your browser.';
++      : DIRECT_MODE ? 'Sent to Freebuff.' : 'Note queued. The userscript will deliver it when this chat is open in your browser.';
+     dom.noteFeedback.className = 'note-feedback';
+     dom.noteInput.value = '';
+     sfx.send();
+-    toast(`Note queued for ${shortTitle(worker.title, 44)}. Keep that chat open so the userscript can deliver it.`, 'good', 3800);
++    toast(DIRECT_MODE
++      ? `Sent to ${shortTitle(worker.title, 44)} on Freebuff.`
++      : `Note queued for ${shortTitle(worker.title, 44)}. Keep that chat open so the userscript can deliver it.`, 'good', 3800);
+   } else {
+     dom.noteFeedback.textContent = res.error || 'Could not queue the note.';
+     dom.noteFeedback.className = 'note-feedback bad';
+@@ -930,6 +932,22 @@
+   if (withSound && state.startedOnce) sfx.click();
+ }
+ 
++// ---------- Direct Link actions ----------
++const actionSentAt = new Map();
++function fireWorkerAction(action, worker, extra = {}) {
++  if (!DIRECT_MODE || !worker || !worker.chatId) return;
++  const chatId = String(worker.chatId);
++  if (chatId.startsWith('demo-') || chatId.startsWith('test-')) return;
++  const key = `${action}:${chatId}`;
++  const now = Date.now();
++  if ((actionSentAt.get(key) || 0) > now) return;
++  actionSentAt.set(key, now + 6000);
++  sendAction({ action, chatId, ...extra }).then((res) => {
++    if (res.ok) toast(`${action === 'promote' ? 'Promoted' : 'Whip sent'}: ${shortTitle(worker.title, 32)} → Freebuff`, 'good', 2600);
++    else toast(`Freebuff ${action} failed: ${res.error || 'unknown error'}`, 'bad', 4200);
++  });
++}
++
+ function applyHitToWorker(worker, def, dir) {
+   const wasRagdoll = worker.state === 'ragdoll';
+   const fresh = worker.knock({ dir, power: def.power });
+@@ -954,11 +972,13 @@
+       quipKind = 'angry';
+     }
+     hitMarker(word === 'PROMOTED' ? 'PROMOTED!' : 'FIRED!');
++    if (word === 'PROMOTED') fireWorkerAction('promote', worker, { preset: 'powerful' });
+   } else {
+     if (fresh || Math.random() < 0.45) {
+       quip = ChatterPack.pick(`reaction.${def.key}`, `${def.key}-${worker.id}-${worker.hitCount || 0}-${simTime.toFixed(2)}`);
+     }
+     hitMarker(def.hitWord);
++    if (def.key === 'whip') fireWorkerAction('whip', worker);
+   }
+   if (quip) addBubble(worker, quip, quipKind);
+ 
