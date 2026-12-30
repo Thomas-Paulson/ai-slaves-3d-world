@@ -8,7 +8,7 @@ import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
 import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS } from './bridge.js';
 import { createLightingRig } from './lighting.js';
-import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, drawGameCover } from './tower.js';
+import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, BREAK_AREA, drawGameCover } from './tower.js';
 import { EggSystem } from './eggs.js';
 import { PhoneSystem } from './phones.js';
 import { ChatterPack } from './chatter.js';
@@ -2007,8 +2007,28 @@ window.__office = {
       stamp: w.stampWord || '',
       awake: Boolean(w.awake),
       torso: w.getTorsoWorld(new THREE.Vector3()).toArray(),
-      head: w.getHeadWorld(new THREE.Vector3()).toArray()
+      head: w.getHeadWorld(new THREE.Vector3()).toArray(),
+      sip: w.sipAmount || 0,
+      typing: Boolean(w.typing),
+      cupVisible: Boolean(w.sipCup && w.sipCup.visible),
+      armL: w.armL.rotation.x,
+      armR: w.armR.rotation.x,
+      headX: w.headGroup.rotation.x
     }));
+  },
+  desks() {
+    return state.props ? state.props.getDeskSummary() : { count: 0, towers: 0, glowPanels: 0, plants: 0, keyboards: 0, cups: 0, items: [] };
+  },
+  breakArea() {
+    return {
+      floor: BREAK_AREA.floor,
+      items: [...BREAK_AREA.items],
+      couch: { ...BREAK_AREA.couch },
+      vending: { ...BREAK_AREA.vending },
+      cooler: { ...BREAK_AREA.cooler },
+      onFloor: state.floor === BREAK_AREA.floor,
+      found: Boolean(state.tower && state.tower.root && state.tower.floors && state.tower.floors[BREAK_AREA.floor])
+    };
   },
   getPropPositions() {
     if (!state.props) return [];

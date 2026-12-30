@@ -561,6 +561,81 @@ async function main() {
     // Back to the Operations floor for the lift checks that follow.
     await toolsPage.evaluate(() => { const o = window.__office; o.debugFloor(0); o.debugTeleport(23.4, 23.6, 0, 0); o.step(0.1); });
 
+    // ---------- 3d. Desk extras, break area and worker idle life ----------
+    console.log('\n[3d] Desk extras, the break area and worker idle animations');
+    const deskCheck = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugFloor(0);
+      o.step(0.05);
+      const first = o.desks();
+      const samples = first.items.map((it) => [it.pulse]);
+      for (let k = 0; k < 5; k++) {
+        o.step(0.3);
+        o.desks().items.forEach((it, i) => samples[i].push(it.pulse));
+      }
+      return { first, samples, workers: o.getState().workers };
+    });
+    const deskCount = deskCheck.first.count;
+    check(deskCount === deskCheck.workers && deskCount > 0 && deskCheck.first.towers === deskCount && deskCheck.first.glowPanels === deskCount && deskCheck.first.plants === deskCount && deskCheck.first.keyboards === deskCount && deskCheck.first.cups === deskCount && deskCheck.first.items.length === deskCount, 'every desk has a glowing PC tower, a small plant, a keyboard and a coffee cup', JSON.stringify({ count: deskCount, workers: deskCheck.workers, towers: deskCheck.first.towers, plants: deskCheck.first.plants, keyboards: deskCheck.first.keyboards, cups: deskCheck.first.cups }));
+    check(deskCheck.first.items.every((it) => it.tower.length === 3 && it.plant.length === 3 && it.keyboard.length === 3 && it.cup.length === 3 && it.tower[1] > 0.9 && it.plant[1] > 0.9 && it.keyboard[1] > 0.9 && it.cup[1] > 0.9 && Math.abs(it.keyboard[0] - it.cup[0]) > 0.5 && (it.tower[0] !== it.cup[0] || it.plant[0] !== it.cup[0])), 'the tower, plant, keyboard and cup each sit at their own desk spots', JSON.stringify(deskCheck.first.items[0]));
+    check(deskCheck.samples.every((arr) => Math.max(...arr) - Math.min(...arr) > 0.2 && Math.min(...arr) >= 0.43 && Math.max(...arr) <= 1.01), 'the PC tower light on every desk pulses gently over time', JSON.stringify(deskCheck.samples.slice(0, 2)));
+    check(new Set(deskCheck.first.items.map((it) => it.color)).size >= 3 && deskCheck.first.items.every((it) => /^#[0-9a-f]{6}$/i.test(it.color)), 'the PC towers glow in several colours', JSON.stringify([...new Set(deskCheck.first.items.map((it) => it.color))]));
+
+    const idleLife = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.1);
+      const all = o.getWorkerPositions();
+      const track = new Map(all.map((w) => [w.id, { id: w.id, mood: w.mood, maxSip: 0, armMin: 9, armMax: -9, armLMin: 9, armLMax: -9, headMin: 9, headMax: -9, torsoMin: 99, torsoMax: -99, typingSamples: 0, samples: 0 }]));
+      let maxTogether = 0;
+      let minTogether = 999;
+      let cupMismatch = 0;
+      let sipWithCup = 0;
+      let sipWithoutCup = 0;
+      for (let k = 0; k < 60; k++) {
+        o.step(0.2);
+        let sipping = 0;
+        for (const w of o.getWorkerPositions()) {
+          const t = track.get(w.id);
+          if (!t || w.state !== 'desk') continue;
+          t.samples++;
+          t.mood = w.mood || t.mood;
+          t.maxSip = Math.max(t.maxSip, w.sip);
+          t.armMin = Math.min(t.armMin, w.armR); t.armMax = Math.max(t.armMax, w.armR);
+          t.armLMin = Math.min(t.armLMin, w.armL); t.armLMax = Math.max(t.armLMax, w.armL);
+          t.headMin = Math.min(t.headMin, w.headX); t.headMax = Math.max(t.headMax, w.headX);
+          t.torsoMin = Math.min(t.torsoMin, w.torso[1]); t.torsoMax = Math.max(t.torsoMax, w.torso[1]);
+          if (w.typing) t.typingSamples++;
+          if (w.sip > 0.12) {
+            sipping++;
+            if (w.cupVisible) sipWithCup++; else sipWithoutCup++;
+          }
+          if (w.cupVisible && w.sip <= 0.12) cupMismatch++;
+        }
+        maxTogether = Math.max(maxTogether, sipping);
+        minTogether = Math.min(minTogether, sipping);
+      }
+      const list = [...track.values()].map((t) => ({ id: t.id, mood: t.mood, samples: t.samples, maxSip: t.maxSip, armRange: t.armMax - t.armMin, armLRange: t.armLMax - t.armLMin, headRange: t.headMax - t.headMin, torsoRange: t.torsoMax - t.torsoMin, typingSamples: t.typingSamples }));
+      return { list, maxTogether, minTogether, cupMismatch, sipWithCup, sipWithoutCup, workers: o.getState().workerList.length };
+    });
+    const workingList = idleLife.list.filter((w) => w.mood === 'working');
+    check(workingList.length > 0 && workingList.every((w) => w.typingSamples >= 10 && w.armLRange > 0.12), 'working workers type at their desks with moving arms and hands', JSON.stringify(workingList.map((w) => ({ mood: w.mood, typing: w.typingSamples, armL: Number(w.armLRange.toFixed(2)) }))));
+    check(idleLife.list.length === idleLife.workers && idleLife.list.every((w) => w.samples === 60 && w.armRange > 0.15 && (w.headRange > 0.02 || w.torsoRange > 0.004 || w.armLRange > 0.05)), 'no worker looks frozen: every worker at a desk keeps moving', JSON.stringify(idleLife.list.filter((w) => !(w.armRange > 0.15)).map((w) => w.id)));
+    check(idleLife.list.every((w) => w.maxSip > 0.4), 'every worker sips coffee now and then', JSON.stringify(idleLife.list.filter((w) => w.maxSip <= 0.4).map((w) => ({ id: w.id, sip: w.maxSip, mood: w.mood }))));
+    check(idleLife.maxTogether >= 1 && idleLife.maxTogether < idleLife.workers && idleLife.minTogether < idleLife.maxTogether, 'coffee sips are staggered so neighbours do not all sip at once', JSON.stringify({ max: idleLife.maxTogether, min: idleLife.minTogether, workers: idleLife.workers }));
+    check(idleLife.cupMismatch === 0 && idleLife.sipWithCup > 0 && idleLife.sipWithoutCup === 0, 'the coffee cup shows in the worker hand only during a sip', JSON.stringify({ mismatch: idleLife.cupMismatch, withCup: idleLife.sipWithCup, withoutCup: idleLife.sipWithoutCup }));
+
+    const breakInfo = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugFloor(2);
+      o.debugTeleport(-1.6, -11.8, 0, 0);
+      o.step(0.15);
+      const s = o.getState();
+      return { info: o.breakArea(), floor: s.floor, badge: document.getElementById('floorBadge').textContent, camY: s.camera.y };
+    });
+    check(breakInfo.info.items.join('|') === 'couch|vending machine|water cooler' && breakInfo.info.couch && breakInfo.info.couch.w >= 2 && breakInfo.info.couch.d > 0.5 && Number.isFinite(breakInfo.info.vending.x) && Number.isFinite(breakInfo.info.cooler.x) && breakInfo.info.found === true, 'the break area has a couch, a vending machine and a water cooler', JSON.stringify(breakInfo.info));
+    check(breakInfo.info.floor === 2 && breakInfo.floor === 2 && breakInfo.info.onFloor === true && breakInfo.badge === 'FLOOR 3 · BREAK ROOM & PRINT' && Math.abs(breakInfo.camY - 16.48) < 0.25, 'the break area sits on the Break Room & Print floor', JSON.stringify({ floor: breakInfo.floor, badge: breakInfo.badge, camY: breakInfo.camY }));
+    await toolsPage.evaluate(() => { const o = window.__office; o.debugFloor(0); o.debugTeleport(23.4, 23.6, 0, 0); o.step(0.1); });
+
     // ---------- 4. The proper building: lift, ringing phones, golden eggs ----------
     console.log('\n[4] Multi-floor office: lift, phones and golden eggs');
     const liftStart = await toolsPage.evaluate(() => {
@@ -868,7 +943,12 @@ async function main() {
     }
     const promptLabels = meetingPosted.map((m) => m.prompt.replace(/^E/, '').replace(/^\s*Press:\s*/, '').trim()).join('|');
     check(promptLabels === 'Progress|Blockers|Code review|Challenge|Praise', 'the five press prompts name all five buttons', promptLabels);
-    const liveMeetingAfter = await livePage.evaluate(() => { window.__office.step(0.2); return { last: window.__office.getState().meeting.last, screen: window.__office.getState().meeting.target }; });
+    // The note can reach the bridge just before the browser's POST promise settles, so wait for the screen state.
+    const liveMeetingAfter = await waitFor(() => livePage.evaluate(() => {
+      window.__office.step(0.2);
+      const m = window.__office.getState().meeting;
+      return m.last && m.last.text === 'Praise' ? { last: m.last, screen: m.target } : null;
+    }), 'the meeting screen to remember the last press', 4000);
     check(liveMeetingAfter.last && liveMeetingAfter.last.text === 'Praise' && liveMeetingAfter.last.workerId === liveWorker.id, 'the meeting screen remembers the last message and the worker', JSON.stringify(liveMeetingAfter.last));
     const meetingNotesAfter = await (await fetch(`${bridgeUrl}/notes?site=freebuff&chatId=${encodeURIComponent(targetChat.id)}`)).json();
     const meetingTexts = (meetingNotesAfter.notes || []).filter((n) => n.chatId === targetChat.id).map((n) => n.text).sort().join('|');
