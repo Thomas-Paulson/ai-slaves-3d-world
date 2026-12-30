@@ -664,6 +664,35 @@ kbd {
 .note-feedback.bad { color: #a9283b; }
 .panel-tip { margin-top: 11px; font-size: 11px; font-weight: 700; line-height: 1.35; color: #6b6482; border-top: 2px dashed #d6cbb0; padding-top: 9px; }
 
+/* Game box look card: a close-up of a box from the ground-floor shop. */
+.look-card { width: min(420px, calc(100vw - 28px)); text-align: center; }
+.look-card .panel-head { justify-content: center; padding-right: 0; }
+.look-price {
+  font-size: 17px;
+  font-weight: 900;
+  color: #24306b;
+  background: #ffd447;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 3px 12px;
+}
+.look-card h2 { margin: 8px 0 10px; }
+#lookCover {
+  display: block;
+  width: 100%;
+  max-width: 230px;
+  height: auto;
+  aspect-ratio: 4 / 5;
+  margin: 0 auto 10px;
+  background: var(--cream);
+  border: 3px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 0 5px 0 rgba(31, 35, 64, 0.5);
+}
+.look-card .panel-message { min-height: 0; text-align: left; }
+.look-card .panel-actions { justify-content: center; }
+.look-card .note-feedback { flex-basis: 100%; text-align: center; color: #6b6482; }
+
 /* Report card at the monitor: picture, file name, date, status and A/D report switch. */
 .report-card {
   margin: 0 0 12px;

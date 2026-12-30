@@ -8,7 +8,7 @@ import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
 import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS } from './bridge.js';
 import { createLightingRig } from './lighting.js';
-import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM } from './tower.js';
+import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, drawGameCover } from './tower.js';
 import { EggSystem } from './eggs.js';
 import { PhoneSystem } from './phones.js';
 import { ChatterPack } from './chatter.js';
@@ -27,7 +27,9 @@ const dom = {
   touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct'),
   reportCard: $('reportCard'), reportCount: $('reportCount'), reportShot: $('reportShot'), reportImage: $('reportImage'),
   reportStatus: $('reportStatus'), reportWorker: $('reportWorker'), reportFile: $('reportFile'), reportDate: $('reportDate'),
-  reportSummary: $('reportSummary'), reportPrev: $('reportPrev'), reportNext: $('reportNext')
+  reportSummary: $('reportSummary'), reportPrev: $('reportPrev'), reportNext: $('reportNext'),
+  lookCard: $('lookCard'), lookClose: $('lookClose'), lookCover: $('lookCover'), lookName: $('lookName'),
+  lookPrice: $('lookPrice'), lookTagline: $('lookTagline'), lookPutBack: $('lookPutBack'), lookFeedback: $('lookFeedback')
 };
 const slots = [...document.querySelectorAll('.slot')];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -106,6 +108,10 @@ const state = {
   pendingCount: 0,
   selectedTool: 'whip',
   weapons: { bat: false, gun: false },
+  heldBox: '',
+  lookOpen: false,
+  launcherLast: null,
+  launcherScreenSig: '',
   meetingTargetId: '',
   meetingLast: null,
   meetingPressSeq: 0,
@@ -484,6 +490,10 @@ function applyFloorChange(level, opts = {}) {
 function rebuildOffice() {
   const hadPanel = state.panelOpen;
   if (hadPanel) hidePanelNoRelock();
+  if (state.lookOpen) {
+    if (state.heldBox) state.tower?.shop.putBack(state.heldBox);
+    hideLookCardNoRelock();
+  }
   for (const w of state.workers) w.dispose();
   state.workers = [];
   state.workerById = new Map();
@@ -666,7 +676,7 @@ function beginFallback() {
 }
 
 function isPlaying() {
-  return !state.panelOpen && (state.pointerLocked || state.fallback);
+  return !state.panelOpen && !state.lookOpen && (state.pointerLocked || state.fallback);
 }
 
 // ---------- Aiming ----------
@@ -719,6 +729,12 @@ function pickAim({ range, coneCos, kinds }) {
   if (kinds.includes('armory') && state.tower?.armory) {
     for (const t of state.tower.armory.getTargets(state.floor)) consider('armory', t, t.point, 0.004);
   }
+  if (kinds.includes('launcher') && state.tower?.launcher) {
+    for (const t of state.tower.launcher.getTargets(state.floor)) consider('launcher', t, t.point, 0.004);
+  }
+  if (kinds.includes('shop') && state.tower?.shop) {
+    for (const t of state.tower.shop.getTargets(state.floor)) consider('shop', t, t.point, 0.006);
+  }
   return best;
 }
 
@@ -732,7 +748,7 @@ function updateAimUi() {
   const lift = state.tower?.lift;
   const liftPrompt = lift ? lift.getPrompt(player.x, player.z) : null;
   const toolTarget = pickAim({ range: def.range, coneCos: def.cone, kinds: ['worker', 'prop', 'buffy'] });
-  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg', 'meeting', 'armory'] });
+  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg', 'meeting', 'armory', 'launcher', 'shop'] });
   dom.crosshair.classList.toggle('hot', Boolean(toolTarget || target || liftPrompt));
   if (liftPrompt) {
     setPrompt('E', liftPrompt, true);
@@ -767,6 +783,10 @@ function updateAimUi() {
     setPrompt('E', `Press: ${target.obj.label}`, true);
   } else if (target.kind === 'armory') {
     setPrompt('E', `Take ${target.obj.label.toLowerCase()}`, true);
+  } else if (target.kind === 'launcher') {
+    setPrompt('E', 'Launch the finished game (opens its own page)', true);
+  } else if (target.kind === 'shop') {
+    setPrompt('E', `Pick up ${target.obj.name} (${target.obj.price})`, true);
   } else {
     setPrompt('E', 'Talk to Buffy');
   }
@@ -824,7 +844,7 @@ function interact() {
   if (!isPlaying()) return;
   const lift = state.tower?.lift;
   if (lift && lift.tryInteract(player.x, player.z)) return;
-  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg', 'meeting', 'armory'] });
+  const target = pickAim({ range: 4.9, coneCos: E_CONE, kinds: ['worker', 'desk', 'buffy', 'phone', 'egg', 'meeting', 'armory', 'launcher', 'shop'] });
   if (!target) return;
   if (target.kind === 'worker') {
     const w = target.obj;
@@ -864,6 +884,10 @@ function interact() {
     pressMeetingButton(target.obj.key);
   } else if (target.kind === 'armory') {
     pickUpWeapon(target.obj.type);
+  } else if (target.kind === 'launcher') {
+    pressLauncher();
+  } else if (target.kind === 'shop') {
+    pickUpBox(target.obj.id);
   }
 }
 
@@ -1182,6 +1206,138 @@ function pickUpWeapon(type) {
   return { ok: true, tool: type, selectedTool: state.selectedTool };
 }
 
+// ---------- Ground floor: game launcher screen and game shop ----------
+function launchTargetUrl() {
+  try { return new URL('./index.html', window.location.href).href; } catch { return 'index.html'; }
+}
+
+function displayUrl(url) {
+  return String(url || '').replace(/^https?:\/\//, '');
+}
+
+function launcherInfo() {
+  const url = launchTargetUrl();
+  const screen = state.tower?.launcher ? state.tower.launcher.getScreen() : { launches: '', url: displayUrl(url), status: 'ready' };
+  const last = state.launcherLast;
+  return {
+    floor: LAUNCHER.floor,
+    launches: 'AI Slaves 3D World — the finished game',
+    opens: "The game's own page in a new tab",
+    target: displayUrl(url),
+    fullTarget: url,
+    status: last ? last.status : 'ready',
+    last: last ? { ...last } : null,
+    screen: { ...screen }
+  };
+}
+
+function syncLauncherScreen() {
+  const launcher = state.tower?.launcher;
+  if (!launcher) return;
+  const url = displayUrl(launchTargetUrl());
+  const status = state.launcherLast ? state.launcherLast.status : 'ready';
+  const sig = `${url}|${status}`;
+  if (sig === state.launcherScreenSig) return;
+  state.launcherScreenSig = sig;
+  launcher.setScreen({ launches: "The game's own page — opens in a new tab", url, status });
+}
+
+function pressLauncher() {
+  const launcher = state.tower?.launcher;
+  if (!launcher) return { ok: false, error: 'No launcher screen.' };
+  launcher.press();
+  if (state.startedOnce) sfx.click();
+  const url = launchTargetUrl();
+  let win = null;
+  try { win = window.open(url, '_blank'); } catch { win = null; }
+  if (win) {
+    try { win.opener = null; } catch { /* ignore */ }
+    state.launcherLast = { ok: true, status: 'launched', url: displayUrl(url), at: Date.now() };
+    sfx.send();
+    toast(`Launching the finished game: "AI Slaves 3D World" opens its own page in a new tab (${displayUrl(url)}).`, 'good', 4200);
+  } else {
+    state.launcherLast = { ok: false, status: 'same-tab', url: displayUrl(url), at: Date.now() };
+    sfx.send();
+    toast(`Pop-up blocked. Opening the finished game's own page in this tab: ${displayUrl(url)}`, '', 3800);
+    try { window.location.assign(url); } catch { /* ignore */ }
+  }
+  state.launcherScreenSig = '';
+  syncLauncherScreen();
+  return { ok: Boolean(win), status: state.launcherLast.status, url: displayUrl(url) };
+}
+
+function shopInfo() {
+  const list = state.tower?.shop
+    ? state.tower.shop.list()
+    : SHOP_GAMES.map((g) => ({ id: g.id, name: g.name, price: g.price, tagline: g.tagline, cover: g.art, taken: false }));
+  const held = state.heldBox ? SHOP_GAMES.find((g) => g.id === state.heldBox) || null : null;
+  return {
+    games: list,
+    held: state.heldBox || null,
+    looking: Boolean(state.lookOpen),
+    look: held ? {
+      id: held.id,
+      name: held.name,
+      price: held.price,
+      tagline: held.tagline,
+      cover: held.art,
+      shownName: dom.lookName ? dom.lookName.textContent : '',
+      shownPrice: dom.lookPrice ? dom.lookPrice.textContent : ''
+    } : null
+  };
+}
+
+function fillLookCard(game) {
+  dom.lookName.textContent = game.name;
+  dom.lookPrice.textContent = game.price;
+  dom.lookTagline.textContent = game.tagline || '';
+  const ctx = dom.lookCover.getContext('2d');
+  drawGameCover(ctx, dom.lookCover.width, dom.lookCover.height, game);
+  dom.lookCover.dataset.game = game.id;
+  dom.lookCover.dataset.drawn = '1';
+}
+
+function pickUpBox(id) {
+  const shop = state.tower?.shop;
+  const game = shop ? shop.take(id) : null;
+  if (!game) return { ok: false, error: 'That box is not on the shelf.' };
+  state.heldBox = id;
+  state.lookOpen = true;
+  keys.clear();
+  player.dragging = false;
+  resetTouchInput();
+  fillLookCard(game);
+  dom.lookCard.classList.remove('hidden');
+  dom.overlay.classList.add('hidden');
+  hidePrompt();
+  if (state.startedOnce) sfx.send();
+  if (document.pointerLockElement) document.exitPointerLock();
+  return { ok: true, id, name: game.name, price: game.price, cover: game.art, looking: true };
+}
+
+function hideLookCardNoRelock() {
+  if (dom.lookCard) dom.lookCard.classList.add('hidden');
+  state.lookOpen = false;
+  state.heldBox = '';
+  hidePrompt();
+}
+
+function putBackBox(relock = true) {
+  if (!state.heldBox) { hideLookCardNoRelock(); return null; }
+  const id = state.heldBox;
+  state.tower?.shop.putBack(id);
+  hideLookCardNoRelock();
+  if (!relock) return id;
+  if (state.fallback) { sfx.start(); return id; }
+  requestStart();
+  return id;
+}
+
+function closeLookAndResume() {
+  if (!state.lookOpen) return;
+  putBackBox(true);
+}
+
 // ---------- Tools ----------
 function refreshHotbar() {
   if (dom.hotbar) dom.hotbar.classList.toggle('many', Boolean(state.weapons?.bat || state.weapons?.gun));
@@ -1425,6 +1581,7 @@ function stepSim(dt) {
 
   updateCamera();
   sfx.setListener(camera.position.x, camera.position.y, camera.position.z, player.yaw);
+  syncLauncherScreen();
   syncMeetingScreen();
   updateBubbles();
   updateAimUi();
@@ -1554,6 +1711,13 @@ document.addEventListener('pointerlockchange', () => {
 document.addEventListener('pointerlockerror', () => onPointerLockFailed());
 
 window.addEventListener('keydown', (e) => {
+  if (state.lookOpen) {
+    if (e.code === 'Escape' || e.code === 'KeyE') {
+      e.preventDefault();
+      closeLookAndResume();
+    }
+    return;
+  }
   if (state.panelOpen) {
     if (e.code === 'Escape') {
       e.preventDefault();
@@ -1607,7 +1771,7 @@ window.addEventListener('blur', () => {
 });
 
 window.addEventListener('mousemove', (e) => {
-  if (state.panelOpen) return;
+  if (state.panelOpen || state.lookOpen) return;
   if (state.pointerLocked) {
     player.yaw -= (e.movementX || 0) * 0.0022;
     player.pitch -= (e.movementY || 0) * 0.0020;
@@ -1623,7 +1787,7 @@ window.addEventListener('mousemove', (e) => {
 });
 
 renderer.domElement.addEventListener('mousedown', (e) => {
-  if (state.panelOpen) return;
+  if (state.panelOpen || state.lookOpen) return;
   if (state.pointerLocked) {
     if (e.button === 0) {
       e.preventDefault();
@@ -1675,6 +1839,8 @@ dom.startBtn.addEventListener('click', () => {
 });
 dom.fallbackBtn.addEventListener('click', beginFallback);
 dom.panelClose.addEventListener('click', closePanelAndResume);
+dom.lookClose.addEventListener('click', closeLookAndResume);
+dom.lookPutBack.addEventListener('click', closeLookAndResume);
 dom.reportPrev.addEventListener('click', () => stepReport(-1));
 dom.reportNext.addEventListener('click', () => stepReport(1));
 dom.sendNoteBtn.addEventListener('click', handleSendNote);
@@ -1776,6 +1942,9 @@ window.__office = {
       selectedTool: state.selectedTool,
       weapons: { ...state.weapons },
       meeting: meetingInfo(),
+      launcher: launcherInfo(),
+      shop: shopInfo(),
+      signs: CORRIDOR_SIGNS.map((s) => ({ key: s.key, arrow: s.arrow, title: s.title, sub: s.sub })),
       bubbles: bubbles.map((b) => b.el.textContent),
       speechLog: state.speechLog.slice(-30),
       floor: state.floor,
@@ -1968,6 +2137,28 @@ window.__office = {
       return list.map((t) => ({ type: t.type, label: t.label, point: [t.point.x, t.point.y, t.point.z] }));
     },
     take(type) { return pickUpWeapon(type); }
+  },
+  signs() {
+    return CORRIDOR_SIGNS.map((s) => ({ key: s.key, arrow: s.arrow, title: s.title, sub: s.sub }));
+  },
+  launcher: {
+    info() { return launcherInfo(); },
+    targets() {
+      const list = state.tower?.launcher ? state.tower.launcher.getTargets(LAUNCHER.floor) : [];
+      return list.map((t) => ({ key: t.key, label: t.label, point: [t.point.x, t.point.y, t.point.z] }));
+    },
+    press() { return pressLauncher(); }
+  },
+  shop: {
+    info() { return shopInfo(); },
+    games() { return SHOP_GAMES.map((g) => ({ id: g.id, name: g.name, price: g.price, tagline: g.tagline, cover: g.art })); },
+    targets() {
+      const list = state.tower?.shop ? state.tower.shop.getTargets(GAME_SHOP.floor) : [];
+      return list.map((t) => ({ id: t.id, name: t.name, price: t.price, cover: t.cover, point: [t.point.x, t.point.y, t.point.z] }));
+    },
+    take(id) { return pickUpBox(id); },
+    putBack() { return putBackBox(false); },
+    closeLook() { return putBackBox(false); }
   },
   phones: {
     ring(index = 0, seed = null) { return state.phones ? state.phones.ring(index, seed) : null; },

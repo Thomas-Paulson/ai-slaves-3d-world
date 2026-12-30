@@ -84,14 +84,14 @@
       <div class="controls" id="controlsList">
         <div><kbd>W A S D</kbd><span>Walk around</span></div>
         <div><kbd>Mouse click</kbd><span>Look around</span></div>
-        <div><kbd>E</kbd><span>Interact: lift, phones, eggs, desks, workers, meeting buttons, armory</span></div>
+        <div><kbd>E</kbd><span>Interact: lift, phones, eggs, desks, workers, meeting buttons, armory, launcher, game shop</span></div>
         <div><kbd>A D</kbd><span>Switch reports at a monitor</span></div>
         <div><kbd>1 2 3 4</kbd><span>Pick whip, newspaper, spray or stamp</span></div>
         <div><kbd>5 6</kbd><span>Use the bat or gun after you take it from the armory</span></div>
         <div><kbd>Click</kbd><span>Use the tool in your hand</span></div>
         <div><kbd>Esc</kbd><span>Free the mouse</span></div>
       </div>
-      <div class="tool-note">Four harmless tools: <b>Whip</b> (pop!), <b>Newspaper</b> (whap!), <b>Spray</b> (pssst!), <b>Stamp</b> (PROMOTED / FIRED). Floor 3 also has an <b>Armory</b> with a bat and a cartoon gun; the Lobby has a <b>Meeting Room</b> with five chat buttons.</div>
+      <div class="tool-note">Four harmless tools: <b>Whip</b> (pop!), <b>Newspaper</b> (whap!), <b>Spray</b> (pssst!), <b>Stamp</b> (PROMOTED / FIRED). Floor 3 also has an <b>Armory</b> with a bat and a cartoon gun; the Lobby has a <b>Meeting Room</b> with five chat buttons. The ground floor has a <b>Game Shop</b> and a big <b>Launcher</b> screen that opens the finished game.</div>
       <button id="startBtn" class="big-btn" type="button">CLOCK IN</button>
       <button id="fallbackBtn" class="ghost-btn fallback-btn hidden" type="button">PLAY WITHOUT MOUSE CAPTURE</button>
       <div id="overlayNote" class="overlay-note">Booting the office…</div>
@@ -137,6 +137,21 @@
       <span id="noteFeedback" class="note-feedback"></span>
     </div>
     <div class="panel-tip">In the demo office, notes are not sent anywhere. Start the bridge and the userscript to send real notes.</div>
+  </section>
+
+  <section id="lookCard" class="panel look-card hidden" aria-label="Game box in your hands" tabindex="-1">
+    <button id="lookClose" class="panel-close" type="button" aria-label="Put the box back">×</button>
+    <div class="panel-head">
+      <span class="status-pill">IN YOUR HANDS</span>
+      <span id="lookPrice" class="look-price">$0.00</span>
+    </div>
+    <h2 id="lookName">Game name</h2>
+    <canvas id="lookCover" width="480" height="600" aria-label="Game cover"></canvas>
+    <p id="lookTagline" class="panel-message"></p>
+    <div class="panel-actions">
+      <button id="lookPutBack" class="big-btn small" type="button">PUT IT BACK</button>
+      <span id="lookFeedback" class="note-feedback">Press E again or Esc to put it back.</span>
+    </div>
   </section>
 
   <div id="fatal" class="fatal hidden" role="alert"></div>

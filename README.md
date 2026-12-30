@@ -4,7 +4,7 @@ A funny first-person 3D office for your real AI chats. You are Thomas. Every AI 
 
 The live Freebuff chat state comes from a file in the repo (`live/freebuff.json`). The game reads it straight from the site, so your real Freebuff chats show on the public site **with your PC off**. Fake "demo" workers are shown only when that file and the local bridge both have nothing, and the screen says **DEMO OFFICE** when that happens.
 
-The building has three floors: **Operations** (cubicle hall and Boss Buffy), **Lobby & Reception**, and **Break Room & Print**. A lift connects them. The Lobby has a **Meeting Room** with five buttons that post a preset message to a worker's chat, and the Break Room floor has an **Armory** with a baseball bat and a cartoon gun you can take off the wall. Desk phones ring, 18 golden eggs are hidden around the floors, and there are four harmless starter tools: whip, newspaper, spray and stamp.
+The building has three floors: **Operations** (cubicle hall and Boss Buffy), **Lobby & Reception**, and **Break Room & Print**. A lift connects them. The ground floor has **corridor signs**, a big central **game launcher screen** that opens the finished game, and a small **Game Shop** with boxed games you can pick up and look at. The Lobby has a **Meeting Room** with five buttons that post a preset message to a worker's chat, and the Break Room floor has an **Armory** with a baseball bat and a cartoon gun you can take off the wall. Desk phones ring, 18 golden eggs are hidden around the floors, and there are four harmless starter tools: whip, newspaper, spray and stamp.
 
 ## Start here (Windows PC)
 
@@ -35,6 +35,12 @@ Walk up to a desk and press `E`. The desk panel opens. Type a short note and pre
 
 A note is delivered only when that exact chat is open and its message box is empty. The userscript never overwrites a draft. While a note waits, a small **OFFICE NOTE WAITING** badge shows in the bottom-right corner of the AI page. Demo notes go nowhere.
 
+### Ground floor: corridor signs, game launcher and Game Shop
+
+- **Corridor signs**: five chunky arrow boards stand along the Operations corridor. They point to the three ground-floor game rooms (**Operations West**, **Operations East** and the **Entrance Wing**) and, by the lift, to the **Lobby · Reception · Meeting Room** (floor 2) and the **Break Area · Break Room · Armory** (floor 3).
+- **Game launcher screen**: a big screen hangs over the central aisle at the back of the entrance area, with a red **LAUNCH!** button on a pedestal beside it. The screen says what it launches: **AI SLAVES 3D WORLD — the finished game**, the game's own page address, and `LAUNCHES: THE GAME'S OWN PAGE — OPENS IN A NEW TAB`. Aim at the screen or the button and press `E` (or `ACT`). The game opens its own page (`index.html`, next to the page you are on) in a new tab, and the screen and toast show `LAUNCHED`. If the browser blocks the new tab, the page opens in the same tab instead. The launcher works in demo mode and live mode alike.
+- **Game Shop**: a small stall on the front wall, right of the entrance poster, with three shelves and six boxed games: **AI Slaves 3D World**, **Meeting Room Mayhem**, **Lift Simulator 3000**, **Golden Egg Hunt**, **Cubicle Racer** and **Bonk! The Home Version**. Every box shows a game name, a drawn cover and a price tag (`$19.99`, `$14.99`, `$9.99`, `$12.99`, `$16.99`, `$7.99`). Aim at a box and press `E`: the box comes off the shelf, and a card shows the game in your hands with a big drawn cover, the name, the price and a tagline. Press **PUT IT BACK**, `E` again or `Esc` to return the box to its shelf.
+
 ### Meeting room (Lobby, floor 2)
 
 The Meeting Room is the glass-walled room on the left side of the Lobby floor. A long table holds five chunky buttons on its front console: **Progress**, **Blockers**, **Code review**, **Challenge** and **Praise**. Aim at one and press `E` (or `ACT` on touch). The button presses down and posts its label as a note to a worker's chat through the same bridge route as the desk note box (`/note`). The big screen on the back wall shows who will get the message and the last message sent.
@@ -55,7 +61,7 @@ The Armory is the glass-walled room on the right side of the Break Room & Print 
 | `W A S D` / arrow keys | Walk |
 | Mouse (click to capture) | Look around; `Esc` frees the mouse |
 | Click | Use the tool in your hand |
-| `E` | Interact: lift, phones, eggs, desks, workers, Buffy, meeting buttons, armory rack |
+| `E` | Interact: lift, phones, eggs, desks, workers, Buffy, meeting buttons, armory rack, launcher screen/button, game shop boxes (press again to put a box back) |
 | `E` at a monitor | Open that worker's latest report: picture, file name, date and status |
 | `A` `D` at a monitor | Switch between the reports (or use the Previous / Next buttons) |
 | `1` `2` `3` `4` or mouse wheel | Whip, newspaper, spray bottle, rubber stamp |
@@ -152,7 +158,7 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **315 items**, including:
+`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **340 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
 - the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
@@ -165,6 +171,7 @@ npm test
 - the demo office with the bridge off, and the fallback after the bridge stops;
 - sample `/ingest` posts for Freebuff, Claude and ChatGPT, then real worker titles and statuses (working, waiting, done, failed, idle) in the 3D office instead of demo names;
 - the status page and `/health` showing all three sites connected;
+- ground-floor corridor signs pointing to each game room and the break area, the big launcher screen opening the game's own page in a new tab and saying on screen what it launches, and the Game Shop's six boxed games each showing a name, a drawn cover and a price, with pickup, look card and put-back;
 - the Meeting Room's five buttons (Progress, Blockers, Code review, Challenge, Praise) each posting their label to the selected worker's chat through `/notes`, and the same buttons explaining they are read-only in the live feed;
 - the Armory's bat and gun coming off the wall with `E`, the bat hit making the worker say "Ow! I'm calling human resources!" and then "Buddy, I am HR." in order, and a gun hit getting a reaction line;
 - a note typed at a desk reaching `/notes` for the right chat, and `/note-result` marking it failed then sent;
@@ -183,8 +190,8 @@ The first time, run `npx playwright install chromium` if the browser is missing.
 | `live/freebuff.json` | Live Freebuff chat state, refreshed by Buffy on every wake. The game reads it from the site. |
 | `src/bridge.js` | Game side: reads the live feed every 30 seconds, polls the bridge `/state` every second, posts `/note`, holds the demo office. |
 | `src/reports.js` | Worker names and jobs for the desk signs, report data from each chat, the report picture and report date/status helpers. |
-| `src/main.js` | Game loop, input, tools, desk panel, meeting buttons, armory pickups, badge. |
+| `src/main.js` | Game loop, input, tools, desk panel, meeting buttons, armory pickups, launcher screen, Game Shop look card, badge. |
 | `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, desk signs, departments. `world.js` places each department in a glass-walled room with a big wall screen (`ROOM_DEFS`, `computeLayout`); workers and desks work on every floor. |
-| `src/tower.js`, `src/phones.js`, `src/eggs.js`, `src/lighting.js`, `src/audio.js`, `src/chatter.js`, `src/tools.js` | The other floors, lift, phones, eggs, lighting, sound, chatter and tools. `tower.js` also builds the Meeting Room (`MEETING_BUTTONS`, five labelled buttons and a live screen) and the Armory (bat and gun wall mounts). |
+| `src/tower.js`, `src/phones.js`, `src/eggs.js`, `src/lighting.js`, `src/audio.js`, `src/chatter.js`, `src/tools.js` | The other floors, lift, phones, eggs, lighting, sound, chatter and tools. `tower.js` also builds the Meeting Room (`MEETING_BUTTONS`, five labelled buttons and a live screen), the Armory (bat and gun wall mounts), and the ground-floor corridor signs (`CORRIDOR_SIGNS`), launcher screen (`LAUNCHER`) and Game Shop (`GAME_SHOP`, `SHOP_GAMES`, six boxed games with drawn covers). |
 | `userscript/buffy-office-bridge.user.js` | Tampermonkey script for Freebuff, Claude and ChatGPT. `ADAPTERS` at the top holds the selectors. |
 | `test/ragecheck.mjs` | Headless check (`npm test`). |

@@ -447,6 +447,117 @@ async function main() {
     });
     check(/Demo office: meeting messages do not go anywhere/.test(meetingDemoPress.toast) && meetingDemoPress.last === null, 'in the demo office a meeting button explains that messages do not go anywhere', meetingDemoPress.toast);
 
+    // ---------- 3c. Ground floor: corridor signs, launcher screen, game shop ----------
+    console.log('\n[3c] Ground floor: corridor signs, the launcher screen and the game shop');
+    const ground = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugFloor(0);
+      o.debugTeleport(0, 19.4, 0, 0);
+      o.step(0.1);
+      return { signs: o.signs(), targets: o.launcher.targets(), info: o.launcher.info() };
+    });
+    const signTitles = ground.signs.map((s) => s.title).join('|');
+    const signSubs = ground.signs.map((s) => s.sub).join('|');
+    check(ground.signs.length >= 5 && /ENTRANCE WING/.test(signTitles) && /OPERATIONS WEST/.test(signTitles) && /OPERATIONS EAST/.test(signTitles), 'the ground-floor corridor has signs pointing to each game room', signTitles);
+    check(ground.signs.filter((s) => /GAME ROOM/.test(s.sub)).length >= 3 && ground.signs.every((s) => ['left', 'right', 'up', 'down'].includes(s.arrow)), 'the game room signs carry an arrow and say GAME ROOM', JSON.stringify(ground.signs));
+    check(/BREAK AREA/.test(signSubs) && /MEETING ROOM/.test(signSubs), 'the corridor signs also point to the break area and the meeting room', signSubs);
+    check(ground.info.floor === 0 && ground.targets.length === 2 && ground.targets.map((t) => t.key).sort().join(',') === 'button,screen', 'the big launcher screen and its LAUNCH button are both targets on the ground floor', JSON.stringify(ground.targets));
+    check(ground.info.launches === 'AI Slaves 3D World — the finished game' && /own page/.test(ground.info.opens) && ground.info.fullTarget === `${gameUrl}/index.html`, 'the launcher says it opens the finished game\'s own page', JSON.stringify({ launches: ground.info.launches, opens: ground.info.opens, target: ground.info.fullTarget }));
+
+    const launcherButton = ground.targets.find((t) => t.key === 'button');
+    const launcherScreen = ground.targets.find((t) => t.key === 'screen');
+    await toolsPage.evaluate((p) => { const o = window.__office; o.debugTeleport(0, 19.0, 0, 0); o.debugLookAt(p[0], p[1], p[2]); o.step(0.05); }, launcherButton.point);
+    const launchPrompt = await toolsPage.locator('#prompt').textContent();
+    check(/E/.test(launchPrompt) && /Launch the finished game/.test(launchPrompt), 'aiming at the LAUNCH button shows the launch prompt', launchPrompt);
+    await toolsPage.evaluate((p) => { const o = window.__office; o.debugLookAt(p[0], p[1], p[2]); o.step(0.05); }, launcherScreen.point);
+    const launchScreenPrompt = await toolsPage.locator('#prompt').textContent();
+    check(/Launch the finished game/.test(launchScreenPrompt), 'aiming at the big screen itself also shows the launch prompt', launchScreenPrompt);
+
+    await toolsPage.evaluate((p) => {
+      const o = window.__office;
+      o.debugTeleport(0, 19.0, 0, 0);
+      o.debugLookAt(p[0], p[1], p[2]);
+      o.step(0.05);
+      window.__opened = [];
+      window.__realOpen = window.open;
+      window.open = (u) => { window.__opened.push(String(u)); return {}; };
+    }, launcherButton.point);
+    await toolsPage.keyboard.press('e');
+    const launched = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      window.open = window.__realOpen;
+      delete window.__realOpen;
+      o.step(0.2);
+      const s = o.getState();
+      return { opened: window.__opened.slice(), launcher: s.launcher, toast: document.getElementById('toast').textContent, info: o.launcher.info() };
+    });
+    check(launched.opened.length === 1 && launched.opened[0] === `${gameUrl}/index.html`, 'pressing E on the launcher opens the game\'s own page in a new tab', JSON.stringify(launched.opened));
+    check(launched.launcher.last && launched.launcher.last.ok === true && launched.launcher.last.status === 'launched', 'the launcher records the launch and its status', JSON.stringify(launched.launcher.last));
+    check(/finished game/.test(launched.toast) && /own page/.test(launched.toast) && /new tab/.test(launched.toast), 'the launch toast says what it launches', launched.toast);
+    check(/own page/i.test(launched.info.screen.launches) && launched.info.screen.url === launched.launcher.target && launched.info.screen.status === 'launched', 'the wall screen shows what it launches, the page address and the launch status', JSON.stringify(launched.info.screen));
+
+    const shopList = await toolsPage.evaluate(() => ({ games: window.__office.shop.games(), targets: window.__office.shop.targets(), info: window.__office.shop.info() }));
+    check(shopList.games.length === 6 && shopList.games.every((g) => g.name && /^\$\d+\.\d\d$/.test(g.price) && g.cover), 'the ground-floor shop sells six boxed games, each with a name, a drawn cover and a price', JSON.stringify(shopList.games));
+    check(shopList.targets.length === 6 && shopList.targets.every((t) => t.name && t.price && t.cover) && shopList.info.games.every((g) => g.name && g.price && g.cover && g.tagline), 'every box on the shop shelves can be picked up and shows its name, cover and price', JSON.stringify(shopList.targets.map((t) => `${t.name} ${t.price}`)));
+
+    const box0 = shopList.targets[0];
+    await toolsPage.evaluate((p) => { const o = window.__office; o.debugTeleport(12.1, 24.7, 0, 0); o.debugLookAt(p[0], p[1], p[2]); o.step(0.05); }, box0.point);
+    const shopPrompt = await toolsPage.locator('#prompt').textContent();
+    check(/E/.test(shopPrompt) && shopPrompt.includes(box0.name) && shopPrompt.includes(box0.price), 'aiming at a shop box shows its name and price in the pick-up prompt', shopPrompt);
+    await toolsPage.keyboard.press('e');
+    const picked = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.15);
+      const s = o.getState();
+      const card = document.getElementById('lookCard');
+      const canvas = document.getElementById('lookCover');
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      const colors = new Set();
+      for (let i = 0; i < data.length; i += 4 * 97) colors.add(`${data[i]},${data[i + 1]},${data[i + 2]},${data[i + 3]}`);
+      return {
+        cardVisible: !card.classList.contains('hidden'),
+        name: document.getElementById('lookName').textContent,
+        price: document.getElementById('lookPrice').textContent,
+        tagline: document.getElementById('lookTagline').textContent,
+        drawn: canvas.dataset.drawn,
+        colors: colors.size,
+        held: s.shop.held, looking: s.shop.looking, look: s.shop.look,
+        targets: o.shop.targets().length,
+        taken: s.shop.games.find((g) => g.id === s.shop.held)?.taken,
+        playing: s.playing
+      };
+    });
+    check(picked.cardVisible && picked.looking && picked.held === box0.id && picked.taken === true && picked.targets === 5 && picked.playing === false, 'pressing E takes the box off the shelf and holds it up to look at', JSON.stringify({ held: picked.held, looking: picked.looking, targets: picked.targets, taken: picked.taken, playing: picked.playing }));
+    check(picked.name === box0.name && picked.price === box0.price && picked.look.shownName === box0.name && picked.look.shownPrice === box0.price && picked.tagline.length > 0, 'the look card shows the game name, price and tagline of the box in your hands', JSON.stringify({ name: picked.name, price: picked.price, tagline: picked.tagline }));
+    check(picked.drawn === '1' && picked.colors > 8, 'the look card draws the box cover artwork on its canvas', JSON.stringify({ drawn: picked.drawn, colors: picked.colors }));
+    await toolsPage.locator('#lookPutBack').click();
+    const putBack = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.05);
+      const s = o.getState();
+      return { cardHidden: document.getElementById('lookCard').classList.contains('hidden'), held: s.shop.held, looking: s.shop.looking, targets: o.shop.targets().length, taken: s.shop.games.some((g) => g.taken), playing: s.playing };
+    });
+    check(putBack.cardHidden && putBack.held === null && putBack.looking === false && putBack.targets === 6 && putBack.taken === false && putBack.playing === true, 'PUT IT BACK returns the box to the shelf and the player can walk again', JSON.stringify(putBack));
+
+    const covers = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      const out = [];
+      const canvas = document.getElementById('lookCover');
+      for (const g of o.shop.games()) {
+        const r = o.shop.take(g.id);
+        const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+        const colors = new Set();
+        for (let i = 0; i < data.length; i += 4 * 211) colors.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+        out.push({ id: g.id, name: g.name, price: g.price, ok: Boolean(r && r.ok), shownName: document.getElementById('lookName').textContent, shownPrice: document.getElementById('lookPrice').textContent, game: canvas.dataset.game, colors: colors.size });
+        o.shop.putBack();
+      }
+      return { out, targets: o.shop.targets().length };
+    });
+    for (const c of covers.out) {
+      check(c.ok && c.game === c.id && c.shownName === c.name && c.shownPrice === c.price && c.colors > 8, `the "${c.name}" box shows its own drawn cover, name and price when picked up`);
+    }
+    check(covers.targets === 6, 'every box is back on the shop shelves after the look', String(covers.targets));
+
     // Back to the Operations floor for the lift checks that follow.
     await toolsPage.evaluate(() => { const o = window.__office; o.debugFloor(0); o.debugTeleport(23.4, 23.6, 0, 0); o.step(0.1); });
 
