@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           GAME_BRANCH=freebuff/8af9e08c5f9481efc91e3436
-          GAME_COMMIT=d761637c2fc03c32275af036b820fbe4210b2ab8
+          GAME_COMMIT=594e962688cf128d120b3ce5dcada1df9e4a989e
           git fetch origin "$GAME_BRANCH"
           test "$(git rev-parse FETCH_HEAD)" = "$GAME_COMMIT"
           rm -rf /tmp/game && mkdir -p /tmp/game
