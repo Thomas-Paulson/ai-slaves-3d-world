@@ -1,6 +1,8 @@
+diff --git a/src/bridge.js b/src/bridge.js
+index d07a5c6..9241521 100644
 --- a/src/bridge.js
 +++ b/src/bridge.js
-@@ -6,6 +6,29 @@
+@@ -6,6 +6,29 @@ export const FORCE_DEMO = params.get('demo') === '1';
  export const LIVE_FEED_PATH = 'live/freebuff.json';
  export const LIVE_FEED_REFRESH_MS = 30000;
  
@@ -30,7 +32,7 @@
  function chat(id, title, status, lastMessage) {
    return { id, title, status, lastMessage, url: '', active: false };
  }
-@@ -107,8 +130,58 @@
+@@ -107,8 +130,58 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 1800) {
    }
  }
  
@@ -89,9 +91,11 @@
    if (FORCE_DEMO) return { ok: false, projects: [], updatedAt: 0, error: 'Demo mode is on.' };
    try {
      // A time stamp also gets past caches that hold on to the file for a few minutes.
+ diff --git a/src/main.js b/src/main.js
+index 7a23ae1..794d4cd 100644
 --- a/src/main.js
 +++ b/src/main.js
-@@ -6,7 +6,7 @@
+@@ -6,7 +6,7 @@ import { PropSystem } from './props.js';
  import { Worker, WORKER_QUIPS } from './worker.js';
  import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
  import { Sfx } from './audio.js';
@@ -100,7 +104,24 @@
  import { createLightingRig } from './lighting.js';
  import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT } from './tower.js';
  import { EggSystem } from './eggs.js';
-@@ -541,7 +541,7 @@
+@@ -26,6 +26,16 @@ const dom = {
+   touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct')
+ };
+ const slots = [...document.querySelectorAll('.slot')];
++// Demote lives in the desk panel. Added at runtime so the generated index.html stays untouched.
++const demoteBtn = document.createElement('button');
++demoteBtn.id = 'demoteBtn';
++demoteBtn.type = 'button';
++demoteBtn.className = 'ghost-btn';
++demoteBtn.textContent = 'DEMOTE TO FREE';
++{
++  const actions = document.querySelector('.panel-actions');
++  if (actions) actions.insertBefore(demoteBtn, dom.noteFeedback);
++}
+ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+ const TOUCH_UI = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+ if (TOUCH_UI) document.body.classList.add('touch');
+@@ -541,7 +551,7 @@ async function refreshOffice(initial = false) {
      // 1. Live feed from this site, on load and every 30 seconds.
      const now = Date.now();
      if (initial || now >= state.nextFeedAt) {
@@ -109,7 +130,15 @@
        const feed = await fetchLiveFeed();
        if (feed.ok) {
          state.feedUpdatedAt = feed.updatedAt;
-@@ -902,24 +902,28 @@
+@@ -861,6 +871,7 @@ function openPanel(worker) {
+   dom.noteFeedback.textContent = '';
+   dom.noteFeedback.className = 'note-feedback';
+   dom.sendNoteBtn.disabled = false;
++  demoteBtn.disabled = false;
+   if (document.pointerLockElement) document.exitPointerLock();
+   setTimeout(() => {
+     try { dom.noteInput.focus({ preventScroll: true }); } catch { /* ignore */ }
+@@ -902,24 +913,28 @@ async function handleSendNote() {
      sfx.error();
      return;
    }
@@ -143,10 +172,43 @@
    } else {
      dom.noteFeedback.textContent = res.error || 'Could not queue the note.';
      dom.noteFeedback.className = 'note-feedback bad';
-@@ -927,6 +931,22 @@
+@@ -927,6 +942,55 @@ async function handleSendNote() {
    }
  }
  
++function handleDemote() {
++  if (!state.panelOpen || !state.panelWorker) return;
++  const worker = state.panelWorker;
++  dom.noteFeedback.className = 'note-feedback';
++  if (!DIRECT_MODE) {
++    dom.noteFeedback.textContent = 'Demote needs the Direct Link site.';
++    dom.noteFeedback.className = 'note-feedback bad';
++    return;
++  }
++  if (!worker.chatId || String(worker.chatId).startsWith('demo-') || String(worker.chatId).startsWith('test-')) {
++    dom.noteFeedback.textContent = 'This is a demo worker, not a real Freebuff chat.';
++    dom.noteFeedback.className = 'note-feedback bad';
++    return;
++  }
++  demoteBtn.disabled = true;
++  dom.noteFeedback.textContent = 'Sending Demote to Freebuff…';
++  sendAction({ action: 'demote', chatId: worker.chatId, preset: 'free' }).then((res) => {
++    demoteBtn.disabled = false;
++    if (res.ok) {
++      const name = res.result && res.result.modelName ? res.result.modelName : 'the free model';
++      dom.noteFeedback.textContent = `Demoted. This chat now uses ${name}.`;
++      dom.noteFeedback.className = 'note-feedback';
++      sfx.send();
++      toast(`Demoted to ${name}: ${shortTitle(worker.title, 32)} → Freebuff`, 'good', 3200);
++    } else {
++      dom.noteFeedback.textContent = res.error || 'Demote failed.';
++      dom.noteFeedback.className = 'note-feedback bad';
++      sfx.error();
++      toast(`Freebuff demote failed: ${res.error || 'unknown error'}`, 'bad', 4600);
++    }
++  });
++}
++
 +// ---------- Direct Link actions ----------
 +const actionSentAt = new Map();
 +function fireWorkerAction(action, worker, extra = {}) {
@@ -158,7 +220,7 @@
 +  if ((actionSentAt.get(key) || 0) > now) return;
 +  actionSentAt.set(key, now + 6000);
 +  sendAction({ action, chatId, ...extra }).then((res) => {
-+    if (res.ok) toast(`${action === 'promote' ? 'Promoted' : action === 'whip' ? 'Whip sent' : 'Message sent'}: ${shortTitle(worker.title, 32)} → Freebuff`, 'good', 2600);
++    if (res.ok) toast(`${action === 'promote' ? 'Promoted' : action === 'demote' ? 'Demoted to free' : action === 'whip' ? 'Whip sent' : 'Message sent'}: ${shortTitle(worker.title, 32)} → Freebuff`, 'good', 2600);
 +    else toast(`Freebuff ${action} failed: ${res.error || 'unknown error'}`, 'bad', 4600);
 +  });
 +}
@@ -166,7 +228,7 @@
  // ---------- Tools ----------
  function selectTool(key, withSound = true) {
    if (!TOOLS[key]) return;
-@@ -960,11 +980,13 @@
+@@ -960,11 +1024,13 @@ function applyHitToWorker(worker, def, dir) {
        quipKind = 'angry';
      }
      hitMarker(word === 'PROMOTED' ? 'PROMOTED!' : 'FIRED!');
@@ -180,3 +242,23 @@
    }
    if (quip) addBubble(worker, quip, quipKind);
  
+@@ -1374,6 +1440,7 @@ dom.startBtn.addEventListener('click', () => {
+ dom.fallbackBtn.addEventListener('click', beginFallback);
+ dom.panelClose.addEventListener('click', closePanelAndResume);
+ dom.sendNoteBtn.addEventListener('click', handleSendNote);
++demoteBtn.addEventListener('click', handleDemote);
+ dom.wakeBtn.addEventListener('click', () => {
+   const w = state.panelWorker;
+   if (!w) return;
+@@ -1495,6 +1562,11 @@ window.__office = {
+   hitWorker(id, toolName = 'whip') {
+     return apiHitWorker(id, toolName);
+   },
++  demote(idOrTitle) {
++    const w = findWorker(idOrTitle);
++    if (!w) return Promise.resolve({ ok: false, error: 'Worker not found.' });
++    return sendAction({ action: 'demote', chatId: w.chatId, preset: 'free' }).then((res) => ({ ...res, chatId: w.chatId, title: w.title }));
++  },
+   step(seconds = 0.25) {
+     const total = clamp(Number(seconds) || 0, 0, 5);
+     const steps = Math.max(1, Math.round(total * 60));
