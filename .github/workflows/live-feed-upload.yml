@@ -16,8 +16,8 @@ jobs:
         run: |
           set -euo pipefail
           cat .upload-tmp/part-* > /tmp/game.b64
-          echo "27458f69885e6bc4f70b9b4e91c2b275d0086a7cc0101b8df1d4d3f68b13b48b  /tmp/game.b64" | sha256sum -c -
-          base64 -d < /tmp/game.b64 | gzip -dc > /tmp/game.patch
+          echo "7c16974ffd6bbe6ed07e8dc5e7ef914e7f4429829ee58905a6cd83109ddcdf64  /tmp/game.b64" | sha256sum -c -
+          tr -d '\n' < /tmp/game.b64 | base64 -d | gzip -dc > /tmp/game.patch
           echo "5add7e6fa34c3f735df1df3afee516766da6ec6b93cfbdafbc2abb99cd00d205  /tmp/game.patch" | sha256sum -c -
           git apply --index /tmp/game.patch
           sha256sum -c <<'SUMS'
