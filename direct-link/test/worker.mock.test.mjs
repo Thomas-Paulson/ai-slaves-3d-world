@@ -45,6 +45,7 @@ const calls = [];
 let approved = false;
 let admissionMode = 'active';
 let runMode = 'ok';
+let gatewayMode = 'ok';
 const sessionState = { status: 'none', model: null };
 const catalog = {
   protocol: 1, version: 'test', issuedAt: Date.now(), refreshAt: Date.now() + 600000, fetchId: 'fetch-1',
@@ -130,6 +131,22 @@ globalThis.fetch = async (url, opts = {}) => {
       return json({ status: 'model_locked', currentModel: 'm-9877f4d3ee', requestedModel: 'm-8db1ccbba6', accessTier: 'full' }, 409);
     }
     return json({ status: 'active', instanceId: 'sess-' + headers['x-freebuff-model'], model: headers['x-freebuff-model'], expiresAt: '2026-12-30T16:51:00.000Z', admittedAt: '2026-12-30T13:06:00.000Z' });
+  }
+  if (u === 'https://freebuff.com/api/workspace/cloud/sends') {
+    if (opts.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+    const cookie = headers.cookie || headers.Cookie || '';
+    if (gatewayMode === 'unauthorized' || !cookie.startsWith('session=test-cookie')) {
+      return json({ error: 'Sign in to continue' }, 401);
+    }
+    if (gatewayMode === 'forbidden') return json({ error: 'Forbidden' }, 403);
+    if (gatewayMode === 'fail') return json({ error: 'Gateway exploded' }, 502);
+    return json({
+      ok: true,
+      run: { id: 'gw-run-1', status: 'queued', workspaceId: body.run.workspaceId, model: body.run.model, effort: body.run.effort },
+      claim: { bound: true, chatId: body.run.workspaceId },
+      debugCookieEcho: cookie,
+      echo: 'saw ' + cookie
+    });
   }
   if (u === 'https://www.codebuff.com/api/v1/cloud/runs') {
     if (opts.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -308,6 +325,80 @@ const refusedWhip = await call('POST', '/api/action', { key, body: { action: 'wh
 const releaseCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session' && c.method === 'DELETE').at(-1);
 check('refused cloud run reports cloud_run on the plain free row and releases the session slot', refusedWhip.status === 200 && refusedWhip.data.ok === false && refusedWhip.data.step === 'cloud_run' && refusedWhip.data.freebuffStatus === 409 && refusedWhip.data.model === 'm-8db1ccbba6' && refusedWhip.data.modelName === 'DeepSeek V4.1 Flash' && refusedWhip.data.runId && releaseCall && releaseCall.headers.authorization === 'Bearer test-token-abcdef' && releaseCall.headers['x-freebuff-instance-id'] === 'sess-fbm1.steady.handle', { refusedWhip: refusedWhip.data, releaseCall });
 runMode = 'ok';
+
+// ---------- Cookie gateway route (/api/session/cookie, /api/session/status) ----------
+const cookieValue = 'session=test-cookie-abc123; other=keep';
+gatewayMode = 'ok';
+const gwCallsBefore = calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').length;
+const statusBefore = await call('GET', '/api/session/status', { key });
+check('session status before cookie: hasCookie false, lastGatewayStatus null', statusBefore.status === 200 && statusBefore.data.ok === true && statusBefore.data.hasCookie === false && statusBefore.data.lastGatewayStatus === null && !('cookie' in statusBefore.data), statusBefore.data);
+
+const cookieNoKey = await call('POST', '/api/session/cookie', { body: { cookie: cookieValue } });
+check('cookie endpoint needs the office key', cookieNoKey.status === 401 && cookieNoKey.data.error === 'unauthorized' && !env.DB.kv.has('session_cookie'), cookieNoKey);
+const cookieMissing = await call('POST', '/api/session/cookie', { key, body: {} });
+const cookieBad = await call('POST', '/api/session/cookie', { key, body: { cookie: 'no-equals-sign' } });
+const cookieNewline = await call('POST', '/api/session/cookie', { key, body: { cookie: 'a=b\nc=d' } });
+check('cookie endpoint rejects missing and malformed cookies without storing', cookieMissing.status === 400 && cookieMissing.data.error === 'cookie_required' && cookieBad.status === 400 && cookieBad.data.error === 'bad_cookie' && cookieNewline.status === 400 && cookieNewline.data.error === 'bad_cookie' && !env.DB.kv.has('session_cookie'), { cookieMissing: cookieMissing.data, cookieBad: cookieBad.data, cookieNewline: cookieNewline.data });
+
+const putCookie = await call('POST', '/api/session/cookie', { key, body: { cookie: cookieValue } });
+check('cookie endpoint stores the cookie and never returns it', putCookie.status === 200 && putCookie.data.ok === true && putCookie.data.hasCookie === true && !JSON.stringify(putCookie.data).includes('test-cookie-abc123') && env.DB.kv.get('session_cookie') === cookieValue && !JSON.stringify(calls.filter((c) => c.url.includes('/api/session/cookie'))).includes('test-cookie-abc123'), putCookie.data);
+
+const statusStored = await call('GET', '/api/session/status', { key });
+check('session status after store: hasCookie true, lastGatewayStatus null, no cookie value', statusStored.status === 200 && statusStored.data.hasCookie === true && statusStored.data.lastGatewayStatus === null && !JSON.stringify(statusStored.data).includes('test-cookie-abc123') && Object.keys(statusStored.data).sort().join(',') === 'hasCookie,lastGatewayStatus,ok', statusStored.data);
+
+const admissionBeforeGateway = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').length;
+const runsBeforeGateway = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').length;
+const gwWhip = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
+const gwCall = calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').at(-1);
+const admissionAfterGateway = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').length;
+const runsAfterGateway = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').length;
+check('whip with a stored cookie succeeds through the web gateway', gwWhip.status === 200 && gwWhip.data.ok === true && gwWhip.data.action === 'whip' && gwWhip.data.route === 'web_gateway' && gwWhip.data.preset === 'free' && gwWhip.data.model === 'm-8db1ccbba6' && gwWhip.data.modelName === 'DeepSeek V4.1 Flash' && gwWhip.data.effort === 'low' && gwWhip.data.gatewayStatus === 200 && gwWhip.data.freebuffStatus === 200 && gwWhip.data.runId === 'gw-run-1' && /^[0-9a-f-]{36}$/.test(gwWhip.data.requestedRunId) && gwWhip.data.result && gwWhip.data.result.run && gwWhip.data.result.run.id === 'gw-run-1' && gwWhip.data.gatewayResponse && gwWhip.data.gatewayResponse.claim && gwWhip.data.gatewayResponse.claim.bound === true, gwWhip.data);
+check('gateway whip sends the web gateway headers and body shape with the attachment instance', gwCall && gwCall.method === 'POST' && gwCall.headers.cookie === cookieValue && gwCall.headers.origin === 'https://freebuff.com' && gwCall.headers.referer === 'https://freebuff.com/' && gwCall.headers['x-freebuff-cloud-questions'] === '1' && gwCall.headers['content-type'] === 'application/json' && gwCall.headers.authorization === undefined && gwCall.headers['x-freebuff-catalog-fetch'] === undefined && gwCall.body && gwCall.body.gate === true && Object.keys(gwCall.body).sort().join(',') === 'gate,run' && gwCall.body.run.workspaceId === 'chat-run' && gwCall.body.run.projectId === 'proj-1' && gwCall.body.run.instanceId === 'inst-123' && gwCall.body.run.model === 'fbm1.steady.handle' && gwCall.body.run.agentMode === 'build' && gwCall.body.run.injectedAgentsMd === true && gwCall.body.run.effort === 'low' && gwCall.body.run.injectAgentsMd === undefined && /^[0-9a-f-]{36}$/.test(gwCall.body.run.runId) && /GET BACK TO WORK|WHY ARE YOU NOT TYPING|WAKE UP|I AM WATCHING/.test(gwCall.body.run.prompt), gwCall && { headers: gwCall.headers, body: gwCall.body });
+check('gateway route skips token session admission and cloud/runs', admissionAfterGateway === admissionBeforeGateway && runsAfterGateway === runsBeforeGateway, { admissionBeforeGateway, admissionAfterGateway, runsBeforeGateway, runsAfterGateway });
+check('gateway result and log strip the cookie from an echoing response', !JSON.stringify(gwWhip.data).includes('test-cookie-abc123') && gwWhip.data.gatewayResponse.debugCookieEcho === undefined && gwWhip.data.gatewayResponse.echo === 'saw [redacted-cookie]' && !JSON.stringify(env.DB.actions).includes('test-cookie-abc123'), gwWhip.data.gatewayResponse);
+
+const gwPromote = await call('POST', '/api/action', { key, body: { action: 'promote', chatId: 'chat-run', preset: 'powerful' } });
+const gwPromoteCall = calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').at(-1);
+check('gateway promote uses Fast at max effort and the PROMOTED prompt', gwPromote.status === 200 && gwPromote.data.ok === true && gwPromote.data.route === 'web_gateway' && gwPromote.data.preset === 'powerful' && gwPromote.data.model === 'm-096e75164d' && gwPromote.data.gatewayStatus === 200 && gwPromoteCall.body.run.model === 'fbm1.fast.handle' && gwPromoteCall.body.run.effort === 'max' && /^PROMOTED!/.test(gwPromoteCall.body.run.prompt), { res: gwPromote.data, body: gwPromoteCall.body });
+
+const gwDemote = await call('POST', '/api/action', { key, body: { action: 'demote', chatId: 'chat-run' } });
+const gwDemoteCall = calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').at(-1);
+check('gateway demote uses the free plain row and the DEMOTE prompt', gwDemote.status === 200 && gwDemote.data.ok === true && gwDemote.data.action === 'demote' && gwDemote.data.preset === 'free' && gwDemote.data.model === 'm-8db1ccbba6' && gwDemoteCall.body.run.model === 'fbm1.steady.handle' && gwDemoteCall.body.run.effort === 'low' && /^DEMOTE:/.test(gwDemoteCall.body.run.prompt), { res: gwDemote.data, body: gwDemoteCall.body });
+
+const gwMessage = await call('POST', '/api/action', { key, body: { action: 'message', chatId: 'chat-run', text: 'Hello from the office' } });
+const gwMessageCall = calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').at(-1);
+check('gateway message sends the note text on the free plain row', gwMessage.status === 200 && gwMessage.data.ok === true && gwMessage.data.model === 'm-8db1ccbba6' && gwMessageCall.body.run.prompt === 'Hello from the office' && gwMessageCall.body.run.model === 'fbm1.steady.handle', { res: gwMessage.data, body: gwMessageCall.body });
+
+const dbgGateway = await call('GET', '/api/debug', { key });
+const gwLogged = dbgGateway.data.actions.find((a) => a.action === 'whip' && a.ok && a.model === 'm-8db1ccbba6');
+check('debug records gateway actions with the full sanitized response and no cookie', gwLogged && gwLogged.response && gwLogged.response.route === 'web_gateway' && gwLogged.response.gatewayStatus === 200 && gwLogged.response.gatewayResponse && gwLogged.response.gatewayResponse.run && gwLogged.response.gatewayResponse.run.id === 'gw-run-1' && !JSON.stringify(dbgGateway.data).includes('test-cookie-abc123'), gwLogged && gwLogged.response);
+check('debug shows the gateway route in lastModel', dbgGateway.data.lastModel && dbgGateway.data.lastModel.route === 'web_gateway' && dbgGateway.data.lastModel.key === 'm-8db1ccbba6' && !JSON.stringify(dbgGateway.data).includes('test-cookie-abc123'), dbgGateway.data.lastModel);
+
+gatewayMode = 'unauthorized';
+const gwRejected = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
+check('gateway 401 reports needsSignIn with a clear sign-in message', gwRejected.status === 200 && gwRejected.data.ok === false && gwRejected.data.step === 'gateway' && gwRejected.data.gatewayStatus === 401 && gwRejected.data.freebuffStatus === 401 && gwRejected.data.needsSignIn === true && /Sign in to freebuff\.com again/.test(gwRejected.data.error) && /\/api\/session\/cookie/.test(gwRejected.data.error), gwRejected.data);
+const status401 = await call('GET', '/api/session/status', { key });
+check('session status reports the last gateway status 401 and still hides the cookie', status401.status === 200 && status401.data.hasCookie === true && status401.data.lastGatewayStatus === 401 && !JSON.stringify(status401.data).includes('test-cookie-abc123'), status401.data);
+const dbg401 = await call('GET', '/api/debug', { key });
+check('401 gateway action log and debug do not leak the cookie', !JSON.stringify(dbg401.data).includes('test-cookie-abc123') && !JSON.stringify(env.DB.actions).includes('test-cookie-abc123'), dbg401.data.actions && dbg401.data.actions.slice(0, 2));
+
+gatewayMode = 'forbidden';
+const gwForbidden = await call('POST', '/api/action', { key, body: { action: 'promote', chatId: 'chat-run' } });
+check('gateway 403 also reports needsSignIn', gwForbidden.status === 200 && gwForbidden.data.ok === false && gwForbidden.data.step === 'gateway' && gwForbidden.data.gatewayStatus === 403 && gwForbidden.data.needsSignIn === true && /HTTP 403/.test(gwForbidden.data.error), gwForbidden.data);
+gatewayMode = 'ok';
+
+// Without a stored cookie, the old token route is still the fallback.
+env.DB.kv.delete('session_cookie');
+const gwCallsBeforeFallback = calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').length;
+const admissionBeforeFallback = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').length;
+const fallbackToken = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
+const gwCallsAfterFallback = calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').length;
+const admissionAfterFallback = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').length;
+const statusCleared = await call('GET', '/api/session/status', { key });
+check('without a cookie the old token route still works as fallback', fallbackToken.status === 200 && fallbackToken.data.ok === true && fallbackToken.data.route === 'cloud_api' && fallbackToken.data.model === 'm-8db1ccbba6' && fallbackToken.data.sessionStatus === 'active' && gwCallsAfterFallback === gwCallsBeforeFallback && admissionAfterFallback === admissionBeforeFallback + 1 && statusCleared.data.hasCookie === false, { res: fallbackToken.data, statusCleared: statusCleared.data });
+check('no gateway call ever used the bearer token', calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').every((c) => c.headers.authorization === undefined), calls.filter((c) => c.url === 'https://freebuff.com/api/workspace/cloud/sends').map((c) => c.headers.authorization));
+check('status endpoint and stored data contain no cookie value after all tests', !JSON.stringify(statusCleared.data).includes('test-cookie-abc123') && !JSON.stringify(env.DB.actions).includes('test-cookie-abc123'), statusCleared.data);
+gatewayMode = 'ok';
 
 // Token rejected by Freebuff later
 globalThis.fetch = async (url, opts = {}) => {
