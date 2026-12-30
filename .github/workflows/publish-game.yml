@@ -1,6 +1,6 @@
 name: publish-game
 
-# Builds the static game page on main from the pinned game commit:
+# Builds the static game page on main from the game branch:
 # copies the game files, adds local three.js and cannon-es (no CDN), makes paths relative.
 on:
   push:
@@ -18,33 +18,30 @@ jobs:
     steps:
       - name: Check out main
         uses: actions/checkout@v4
+
+      - name: Check out the game branch
+        uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          ref: freebuff/8af9e08c5f9481efc91e3436
+          path: game
 
       - name: Put the assembled game on main
         shell: bash
         run: |
           set -euo pipefail
-          GAME_BRANCH=freebuff/8af9e08c5f9481efc91e3436
-          GAME_COMMIT=8cf367bccb1e17a99ebeb7fa0fbefeb335eeb40e
-          git fetch origin "$GAME_BRANCH"
-          test "$(git rev-parse FETCH_HEAD)" = "$GAME_COMMIT"
-          rm -rf /tmp/game && mkdir -p /tmp/game
-          git archive FETCH_HEAD | tar -x -C /tmp/game
+          echo "game branch commit: $(git -C game rev-parse HEAD)"
 
-          # Replace the old sound-kit preview with the game itself.
           rm -rf src vendor bundle index.html
-          cp -r /tmp/game/src src
+          cp -r game/src src
           sed -e 's#href="/src/style.css"#href="./src/style.css"#' \
               -e 's#"/node_modules/three/build/three.module.js"#"./vendor/three.module.min.js"#' \
               -e 's#"/node_modules/three/examples/jsm/"#"./vendor/addons/"#' \
               -e 's#"/node_modules/cannon-es/dist/cannon-es.js"#"./vendor/cannon-es.js"#' \
               -e 's#src="/src/main.js"#src="./src/main.js"#' \
               -e 's#<meta name="color-scheme" content="light" />#<meta name="color-scheme" content="light" />\n  <link rel="icon" href="data:," />#' \
-              /tmp/game/index.html > index.html
-          cp /tmp/game/README.md README.md
+              game/index.html > index.html
+          cp game/README.md README.md
 
-          # Exact dependency versions from the game's package.json, stored in the repo (no CDN at runtime).
           rm -rf /tmp/deps && mkdir -p /tmp/deps && cd /tmp/deps
           npm pack three@0.179.1 cannon-es@0.20.0
           tar -xzf three-0.179.1.tgz
