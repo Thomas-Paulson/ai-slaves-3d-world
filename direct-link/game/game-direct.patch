@@ -91,7 +91,7 @@ index d07a5c6..9241521 100644
    if (FORCE_DEMO) return { ok: false, projects: [], updatedAt: 0, error: 'Demo mode is on.' };
    try {
      // A time stamp also gets past caches that hold on to the file for a few minutes.
- diff --git a/src/main.js b/src/main.js
+diff --git a/src/main.js b/src/main.js
 index 7a23ae1..794d4cd 100644
 --- a/src/main.js
 +++ b/src/main.js
