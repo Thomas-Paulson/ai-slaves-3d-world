@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-30T11:12:00Z",
+  "updatedAt": "2026-12-30T11:25:00Z",
   "source": "freebuff",
   "note": "Live Freebuff chat state, read by Buffy and written here on every wake. local true means the project runs on Thomas's own PC.",
   "projects": [
@@ -7,7 +7,8 @@
       "name": "AI slaves 3d world",
       "local": false,
       "chats": [
-        {"id":"c5dfec8c","title":"AI slave office game","status":"done","updated":"2026-12-30T11:10:00Z"},
+        {"id":"5bafa62e","title":"Direct Freebuff link: live read and send","status":"working","updated":"2026-12-30T11:23:29Z"},
+        {"id":"c5dfec8c","title":"AI slave office game","status":"done","updated":"2026-12-30T11:10:58Z"},
         {"id":"7afdd129","title":"Office sound kit: whip, phones, typing, lift","status":"done","updated":"2026-12-30T08:31:34Z"},
         {"id":"08a41452","title":"Worker ragdoll kit: stylised people, hits, get-up","status":"done","updated":"2026-12-30T06:49:13Z"},
         {"id":"f4890bfd","title":"Office building kit: elevator, phones, floors","status":"done","updated":"2026-12-30T06:20:24Z"},
@@ -15,13 +16,6 @@
         {"id":"ef32c40c","title":"Publish the office game and prove it runs","status":"done","updated":"2026-12-30T05:31:20Z"},
         {"id":"c4e03ac4","title":"Job Sim look and Easter eggs kit","status":"done","updated":"2026-12-30T03:06:28Z"},
         {"id":"3591ed3a","title":"Office chatter pack: worker, phone and boss lines","status":"done","updated":"2026-12-30T02:42:36Z"}
-      ]
-    },
-    {
-      "name": "Direct Freebuff link",
-      "local": false,
-      "chats": [
-        {"id":"5bafa62e","title":"Direct Freebuff link: live read and send","status":"working","updated":"2026-12-30T11:11:40Z"}
       ]
     },
     {
@@ -49,7 +43,7 @@
       "name": "RM Pocket Lua Finder",
       "local": false,
       "chats": [
-        {"id":"8217cafd","title":"ELRS finder sandbox: virtual field test","status":"done","updated":"2026-12-30T08:12:15Z"}
+        {"id":"8217cafd","title":"ELRS finder sandbox: virtual field test","status":"done","updated":"2026-12-30T11:07:26Z"}
       ]
     },
     {
