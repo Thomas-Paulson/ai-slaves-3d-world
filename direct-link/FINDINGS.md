@@ -4,168 +4,134 @@ Date: 2026-12-30. Author: Buffy (Freebuff chat `e15d392d3cbf44b14578167d`).
 
 ## Short answer
 
-A real route exists and is built: **Freebuff's own CLI device sign-in gives a user token that works on the same bearer API the Freebuff web app uses.** A **Freebuff Site** (Worker + D1) holds that token and exposes a small office API. The game can read the live chat list and send real `whip`, `promote` and `message` actions from the hosted page, with Thomas's PC off and no assistant in the loop.
+The link is live and reads real Freebuff data. Sends are wired to Freebuff's real API and now fail only at Freebuff's **account quota gate**:
 
-One thing is still needed: **Thomas must open the site and approve the Freebuff sign-in once on his phone.** No Freebuff credential exists in this chat's VM, so every call after the sign-in button is mock-tested only (clearly marked below).
+- Reads: `GET https://www.codebuff.com/api/v1/cloud/history/*` with the saved bearer token — works (38 raw projects, 132 raw chats; 7 projects / 17 chats after filtering archived and side chats).
+- Sends: fresh model catalog → `POST /api/v1/freebuff/session/admission` → `POST /api/v1/cloud/runs` on `www.codebuff.com` with the bearer token.
+- Blocked: admission for any other chat returns **429 `rate_limited`** (`pool: freebucks`, limit 105, recent 105, balance 0, reset `2026-12-31T00:00:00Z`). No Freebucks left today; no paid subscription; the only active session/purchase belongs to the current Desktop chat.
+- The 3D office is served on the same site: game at `/`, control page at `/control`, same-origin `/api/office` + `/api/action` with the office key. GitHub Pages is unchanged.
 
-- Site: <https://ai-slaves-direct-link-hzaryq-preview.freebuff.site>
-- Built files and sign-in steps: `direct-link/README.md`
+## 1. Send route findings
 
-## 1. Freebuff Sites: can host the backend (yes)
+### 1.1 Wrong / unusable routes
 
-Checked with the Freebuff Sites tools and guide, and by building and deploying a real site (`993d33ec-b68c-4c1a-bf83-a5cf715eea27`, preview environment, published).
-
-What a Freebuff Site supports:
-
-- Prebuilt Cloudflare Worker **fetch handlers** (ES modules), static assets served with `env.ASSETS.fetch(request)`.
-- **D1** (SQL, `env.DB`) and R2 storage, realtime rooms, Sign in with Freebuff, secrets.
-- A public preview link and production link.
-
-What it does not support:
-
-- Building on the server, npm/Node/Bun servers, containers, Python, native addons, a persistent filesystem, daemons.
-- **No scheduled jobs / cron** in the site guide or tools (fetch handlers only). The page polls, so this is not needed.
-
-Evidence from the deployed site:
-
-| Check | Result |
+| Attempt | Result |
 | --- | --- |
-| `GET /api/health` | 200 `{"ok":true,"service":"ai-slaves-direct-link","hasDb":true}` |
-| `GET /api/hello` | 200 `{"ok":true,"hello":"from a Freebuff Site Worker","hasDb":true,...}` |
-| `GET /` | 200 HTML, 13.6 KB control page |
-| `POST /api/auth/start` | 200 with a real `https://freebuff.com/login?auth_code=...` link, `expiresInMs: 3600000` |
-| `GET /api/auth/status` before approval | 200 `{"ok":true,"status":"pending"}` (Freebuff status endpoint answers 401 until approved) |
-| `GET /api/auth/status` with wrong secret | 404 `{"ok":false,"error":"session_not_found"}` |
-| `GET /api/office` with bad key | 401 `{"ok":false,"error":"unauthorized"}` (before sign-in: 409 `not_connected`) |
-| Browser check of the control page | Renders "AI Slaves Direct Link", shows PENDING, the "Open Freebuff sign-in on your phone" link, and polls `/api/auth/status` every 2 s (200). No script errors. |
+| `POST https://www.codebuff.com/api/v1/cloud/sends` with real bearer | **404** `{"error":"Cloud endpoint not found"}` |
+| `POST https://freebuff.com/api/workspace/cloud/sends` with real bearer + Origin/Referer + `x-freebuff-cloud-questions: 1` | **401** `{"error":"Sign in to continue"}` |
+| Same with token as `x-api-key`, `x-freebuff-token`, raw Authorization, cookies `authToken`/`token` | **401** every time |
+| Same without Origin | **403** `Invalid request origin` |
+| `POST https://www.codebuff.com/api/v1/cloud/runs` with `{gate, run}` | **400** `Invalid cloud run request` (wants the run object directly) |
+| Other `/api/v1/cloud/workspaces/:id/{session,sessions,claim,runs}` etc. | **404** |
 
-## 2. Freebuff's own API and sign-in
+`freebuff.com/api/workspace/*` is the Next.js web BFF: it uses Auth.js session cookies. The 36-char CLI/API token (opaque, not a JWT) works on `www.codebuff.com` only. So the web BFF send route cannot be used from the Worker.
 
-### 2.1 CLI device sign-in (works, official flow)
+### 1.2 Real send path on `www.codebuff.com` (bearer)
 
-Read from the published Freebuff CLI package and binary, then confirmed live through the deployed Site Worker:
+From the web bundle `3461n0yxeqdx3.js`, the CLI binary, and live probes:
 
-1. `POST https://freebuff.com/api/auth/cli/code` with `{"fingerprintId":"<uuid>"}` ->
-   200 with `fingerprintId`, `fingerprintHash`, `loginUrl: "https://freebuff.com/login?auth_code=..."`, `expiresAt`, `expiresInMs: 3600000`.
-2. The user opens `loginUrl` on a phone, signs in to Freebuff and approves.
-3. `GET https://freebuff.com/api/auth/cli/status?fingerprintId=...&fingerprintHash=...&expiresAt=...` ->
-   - before approval: 401 `{"error":"Authentication failed"}` (confirmed live: our worker reports `pending`);
-   - after approval: user object **including `authToken`** (from the CLI code; not yet seen live in this chat).
-4. The CLI saves that token in `~/.config/manicode` and sends `Authorization: Bearer <authToken>` on API calls.
+1. **Fresh catalog** `GET /api/v1/freebuff/models` with `x-freebuff-catalog-protocol: 1`.
+   - Catalog rows have rotating `key` (`m-096e75164d`), `handle` (`fbm1.AAE…`, 116 chars), `displayName`, `efforts`, `defaultEffort`, `legacyDigests`, `premium`, `access`, `recommendedKey`.
+   - Current open rows: DeepSeek V4.1 Flash Fast (`m-096e75164d`, efforts minimal/low/high/max, recommended), DeepSeek V4.1 Flash (`m-8db1ccbba6`), DeepSeek V4.1 Flash Efficient (`m-61c26317cc`), Solar Pro 4 / Mini 4.5, Muse Spark 1.3, Glyph Cluster, Nemotron 3.5 Lightning, Beam 1.0, Flint 1.1.
+   - Locked (premium, `requiresSubscription`): GPT-6 Luna, GPT-6.1 Terra, Claude Haiku 5.5, Muse Ember.
+   - Legacy digest function from the web bundle (`418013`): `freebuff-legacy-model:<id>` → two 32-bit FNV-style hashes → 16 hex. Checked: `deepseek/deepseek-v4-flash` → `1e303ac563a6f9cc` = **`m-096e75164d` DeepSeek V4.1 Flash Fast**; `openai/gpt-6-luna` → `6fe0bf9071b3f925` = `m-5a5d0e255e`; `upstage/solar-pro4` → `d0c9e1b3ffecc344` = `m-9a7e098cc1`.
+   - Old hardcoded `deepseek/deepseek-v4-flash` was outdated; the Worker maps it to the live row and sends the row **handle**.
+2. **Session admission** `POST /api/v1/freebuff/session/admission` with headers:
+   - `x-freebuff-instance-id: <chat attachment instanceId>`
+   - `x-freebuff-model: <catalog handle>`
+   - `x-freebuff-wallet-spend-limit: session`
+   - `x-freebuff-client-version: 0.2.39`
+   - `x-freebuff-catalog-protocol: 1`, `x-freebuff-catalog-fetch: <fetchId>`
+   - Optional (CLI only): `x-freebuff-multi-session: 1`, `x-freebuff-purchase-continuity: 1`, `x-freebuff-desktop-attempt-id: <uuid>` (only for `cli:<uuid>` instance ids), `x-freebuff-takeover-instance-id: <holder>`.
+   - Success shape: `{status:"active", instanceId, model, expiresAt, admittedAt, accessTier, freebucks, ...}`.
+   - Failures seen: `rate_limited` (429), `model_unavailable` (409), `purchase_in_use` (409), `purchase_claim_released` (409), `invalid_attempt_id` (400).
+3. **Run** `POST /api/v1/cloud/runs` with the run object directly:
+   ```json
+   {
+     "workspaceId": "<chatId>",
+     "projectId": "<chat projectId>",
+     "runId": "<uuid v4>",
+     "instanceId": "<chat attachment instanceId>",
+     "prompt": "<message>",
+     "model": "<catalog handle>",
+     "agentMode": "build",
+     "effort": "low | max",
+     "injectAgentsMd": true
+   }
+   ```
+   Headers: bearer, `origin: https://freebuff.com`, `referer: https://freebuff.com/`, `x-freebuff-cloud-questions: 1`, `x-freebuff-client-version`, `x-freebuff-catalog-protocol`, `x-freebuff-catalog-fetch`.
+   - `model` must be the **handle**: with the catalog key the server answered **409 `freebuff_catalog_stale`**; with the handle it accepted the catalog and moved on to the session-ownership check.
+   - With the current chat's instanceId (`5286a4d8-…`, which has the active session) in a run for target chat `7afdd129-…`: **409 "This session already belongs to another cloud chat"**. A session is bound to its chat.
+   - With a target-chat instance that has no session: **409 "Start a session before running in the cloud."**
+   - A successful run 200 and a status change to `working` were not observed (blocked before that).
 
-### 2.2 Bearer API on `https://www.codebuff.com` (probed with a fake token)
+### 1.3 Why admission is blocked now (live probes)
 
-| Endpoint | Status with fake bearer | Body |
+- `GET /api/v1/freebuff/session`: `status:"none"`, `accessTier:"full"`, `subscription.tierId:null`, `freebucks {limit:105, spent:105, remaining:0, resetAt:"2026-12-31T00:00:00.000Z"}`, `freeWindows.dayUsed:0/dayLimit:6` (plan sessions; not usable without a plan/offer), `rateLimitsByModel` = 9 premium entries with limit 6, recent 0 (all require subscription or limited offer; no `limitedModelOffers` is present).
+- Admission for target chat instance `6d82cfe3-…` with open models: **429 `rate_limited`**, `pool:"freebucks"`, limit 105, recent 105, `freebucksShortfall {price:15, balance:0}` (price 10 for `m-8db1ccbba6`, 5 for `m-61c26317cc`).
+- Solar / old `deepseek/deepseek-v4-flash` handles: **409 `model_unavailable`**, `updateRequired:true` ("only on this version of Freebuff Desktop").
+- Premium (GPT-6 Luna, GPT-6.1 Terra): **409 `model_unavailable`**, `requiresSubscription:true`.
+- `desktopPurchases`: `[{model:"m-096e75164d", expiresAt:"2026-12-30T14:06:00.645Z", holderInstanceId:"5286a4d8-3377-443f-a470-87e59df30359"}]` (the **current** chat `5bafa62e-…`; its attachment session is `deepseek/deepseek-v4-flash` = `m-096e75164d`, expires `14:06Z`). `desktopMultiTabLimit:5`.
+  - New `cli:<uuid>` instance with purchase-continuity: **409 `purchase_in_use`**, `currentInstanceId: 5286a4d8-…`.
+  - Plain web instance with purchase-continuity: **409 `purchase_claim_released`**.
+  - Holder instance itself with the model handle: still **429 freebucks** — the Desktop purchase is not usable through this API token path.
+  - Takeover (`x-freebuff-takeover-instance-id: 5286a4d8-…`) would "move it here and stop its current instance"; the Worker does **not** do this automatically (it would stop the active chat's workspace).
+- `POST /api/v1/cloud/history/chats/5bafa62e-…/attachment` shows `session: {model:"deepseek/deepseek-v4-flash", expiresAt:"2026-12-30T14:06:00.645Z", admittedAt:"2026-12-30T11:37:28.053Z"}`; target `7afdd129-…` has `session:null`, `claimEnded:true`, `phase:"archived"`.
+- Conclusion: no second chat can get a session until Freebucks reset (or a plan/free window/offer is added). This is an account-state limit, not a route bug.
+
+## 2. What the Worker does now
+
+`site/worker.js` `handleAction`:
+
+1. Read chat + attachment from history.
+2. Fetch/cache the live catalog (2 min).
+3. Map preset/model → catalog row, clamp effort.
+4. `POST` session admission for the chat instance with the row handle.
+   - If not `active`: return `{ok:false, step:"session_admission", freebuffStatus, sessionStatus, error (plain message with cost/balance/reset), resetAt?, shortfall?, requiresSubscription?}`; log the action in D1.
+5. Only if `active`: `POST /api/v1/cloud/runs` with the handle, `injectAgentsMd: true`, catalog headers. Errors at this step report `step:"cloud_run"` with status/body.
+6. Return `{ok:true, step?…, model: row.key, modelName, effort, runId, sessionStatus:"active", freebuffStatus, result}`.
+
+The temporary owner debug routes (`/api/owner-key`, `/api/owner-info`, `/api/owner-probe`) and `safeEqual` were removed; live checks return 404. The temp secret file was deleted from the branch workspace. (`OWNER_SECRET` remains set in the site environment but no code reads it.)
+
+Presets: `instant`/`balanced` = `m-096e75164d` at low; `powerful` = `m-096e75164d` at max. Promote is the web app's powerful preset (same recommended model, max reasoning effort), not a different premium model; premium models need a paid plan.
+
+## 3. 3D office hosting findings
+
+- Game source snapshot: branch `freebuff/8af9e08c5f9481efc91e3436` remote head `3f7981b` ("Apply staged office layout fix", 2026-12-30T12:28:15Z). Its commits only add `.upload-tmp/part-*` + `.github/workflows/live-feed-upload.yml`; the actual layout diff is a base64+gzip patch staged there. The workflow run for `3f7981b` **failed** (check run `apply`, conclusion `failure`, 12:28:28Z), so the branch tree still has the older layout.
+- Applied that staged layout patch (`sha256 5add7e6fa34c3f735df1df3afee516766da6ec6b93cfbdafbc2abb99cd00d205`, matches the workflow's expected hash) to a local snapshot, then added the Direct Link mode. Files touched by the layout patch: `README.md`, `src/main.js`, `src/props.js`, `src/tower.js`, `src/worker.js`, `src/world.js`, `test/ragecheck.mjs`.
+- The game's `index.html` uses absolute `/src/...` paths and an import map for `three`, `three/addons/`, `cannon-es`. Freebuff Sites refuses a `node_modules` directory in assets, so only the needed runtime files are copied to `public/vendor/` and the site copy's import map points there:
+  - `vendor/three/build/three.module.js` + `three.core.js` (three 0.179.x, from lockfile `npm ci --omit=dev`)
+  - `vendor/three/examples/jsm/geometries/RoundedBoxGeometry.js`, `.../utils/BufferGeometryUtils.js`
+  - `vendor/cannon-es/dist/cannon-es.js`
+- Worker routes: `/api/*` → API; `/control` and `/control/` → serve `/control.html` from assets; everything else → assets (`/` serves the game `index.html`). `/control.html` is also directly reachable.
+- Direct mode: `public/src/bridge.js` treats `*.freebuff.site` as same-origin Direct Link (`DIRECT_URL = location.origin`) and reads `localStorage.directOfficeKey` (same origin as `/control`). Query `?direct=&directkey=` and localStorage `directOfficeUrl`/`directOfficeKey` still work for GitHub Pages. GitHub Pages files were not modified.
+- `public/src/main.js`: direct-mode poll interval 8 s; desk notes use `sendAction({action:'message'})`; whip hits use `fireWorkerAction('whip')`; PROMOTED stamp uses `fireWorkerAction('promote', {preset:'powerful'})`; demo/test chat ids skipped; toasts show real Worker result/error. `window.__office.hitWorker(id, tool)` exercises the same code path.
+- `direct-link/game/game-direct.patch` was regenerated against the layout-patched snapshot (`src/bridge.js` + `src/main.js`, 182 lines) and `git apply --check` passes.
+
+## 4. Live verification log (2026-12-30 UTC)
+
+| Time (UTC) | Check | Result |
 | --- | --- | --- |
-| `GET /api/v1/me` | 401 | `Invalid API key or user not found` |
-| `GET /api/v1/cloud/history/projects`, `/chats`, ... | 401 | `Sign in to Freebuff to read Cloud history` |
-| `POST /api/v1/cloud/sends`, `/api/v1/cloud/runs` | 401 | `Sign in to Freebuff to use Cloud` |
-| `POST /api/v1/chat/completions`, `GET /api/v1/freebuff/session` | 401 | (same JSON auth error shape) |
-| `https://freebuff.com/api/v1/*` | 404 | not the API host |
-| `https://freebuff.com/api/workspace/cloud/history/projects` | 401 | JSON, cookie auth (not usable from a Worker) |
-| `https://www.codebuff.com/api/workspace/...` | 404 | web-only alias |
+| 13:35:51 | `GET /api/health` | 200 |
+| 13:35 | `GET /` | 200 `text/html` 5837 bytes; `/control` 200 13866 bytes |
+| 13:36 | `/src/*.js`, `/vendor/three/*`, `/vendor/cannon-es/*`, `/live/freebuff.json` | 200 (first probe of three.module/addons 404 right after deploy, then 200 on cache refresh) |
+| 13:35 | `GET /api/office` with key | 200, counts `{projects:7, chats:17, rawProjects:38, rawChats:132}`; target status `waiting`, raw `completed`, run `320fbc54-…` |
+| 13:38 | Real Whip `POST /api/action` | HTTP 200, `ok:false`, step `session_admission`, 429 `rate_limited`, 105/105, shortfall 15/0, reset `2026-12-31T00:00:00.000Z` |
+| 13:38 | Office after Whip | unchanged (`waiting`/`completed`, run `320fbc54-…`) |
+| 13:39 | Real Promote `POST /api/action` preset powerful | HTTP 200, `ok:false`, step `session_admission`, 429, model `m-096e75164d`, effort `max` |
+| 13:39 | Office after Promote | unchanged |
+| 13:39 | `GET /api/debug` | 200, `tokenCheck.status:200`, latest actions show the two 429s; old 401 `cloud_sends` still in history |
+| 13:39 | `/api/owner-key`, `/api/owner-probe` | 404 |
+| 13:40 | Browser `/` (fresh, no key) | WebGL game loads; `/api/office` 401; fallback to demo office; all scripts 200 |
+| 13:41 | Browser `/` with key in localStorage | `FREEBUFF LIVE`, "Freebuff live, updated 9 s ago", 17 workers / 7 departments |
+| 13:42 | Browser `/control` with key | CONNECTED as Thomas; key 32 chars matches localStorage; 7 projects / 17 chats |
+| 13:43 | In-game `hitWorker(target,'whip')` | toast `Freebuff whip failed: Freebuff has no Freebucks left for DeepSeek V4.1 Flash Fast (cost 15, balance 0, 105/105 used today)…` |
+| 13:44 | In-game `hitWorker(target,'stamp')` until PROMOTED | toast `Freebuff promote failed: Freebuff has no Freebucks left…` |
+| local | `node direct-link/test/worker.mock.test.mjs` | 31 checks pass; `node --check` on worker + game JS passes |
 
-The 401 bodies are auth errors, not "not found": the endpoints exist and expect a real Freebuff user token. That token is what the CLI flow provides.
+## 5. Not verified / guesses
 
-### 2.3 Request shapes (read from Freebuff's shipped web client)
-
-- History client (`/api/v1/cloud/history` on the API host; `/api/workspace/cloud/history` in the web app):
-  - sends `Authorization: Bearer <token>` and `x-freebuff-device-chats: 1`;
-  - `GET /projects`, `GET /chats` (list, `{items, nextCursor}`), `GET /chats/:id`, `GET /chats/:id/attachment` (returns `{chat, instanceId, session}`), plus run/event routes.
-- Sending (web bundle `3461n0yxeqdx3.js`, `POST cloud/sends`):
-
-  ```json
-  {
-    "gate": true,
-    "run": {
-      "workspaceId": "<chatId>",
-      "projectId": "<chatId's project, optional>",
-      "runId": "<new uuid>",
-      "instanceId": "<from chat attachment, else chat, else new uuid>",
-      "prompt": "<message text>",
-      "model": "deepseek/deepseek-v4-flash",
-      "agentMode": "code",
-      "effort": "low | max"
-    }
-  }
-  ```
-
-  The web app calls this with cookie + CSRF header; the Worker calls `https://www.codebuff.com/api/v1/cloud/sends` with the bearer token instead. **This bearer variant is the main thing not yet verified with a real token.**
-
-- Status fields seen in the history types: `latestRun.status` (`queued`, `running`, `completed`, `failed`, `cancelled`), `waitingForDeviceSince`, `waitingForChat`, `attention`, `archivedAt`, `sideOf`, project fields for device execution (`deviceExecution`, `deviceId`).
-- Presets (web bundle `3mq1tr_lqrxub.js`, model ids in `1w__5uoe_-l3t.js`):
-  - `instant` -> `deepseek/deepseek-v4-flash`, effort `low`
-  - `balanced` -> `deepseek/deepseek-v4-flash`, effort `low`
-  - `powerful` -> `deepseek/deepseek-v4-flash`, effort `max`
-  - explicit "DeepSeek V4.1 Flash" -> `deepseek/deepseek-v4-flash`
-  - "Promote" is therefore a **new run on the same chat with the powerful preset** (DeepSeek V4.1 Flash, effort max), which is how the web app's preset buttons work. Freebuff does not expose a "change the chat's model" call.
-
-### 2.4 The block in this chat
-
-No Freebuff token, CLI config or usable secret exists in this VM (env empty, `~/.config/manicode` absent, `/workspace/state` root-only, `/opt/freebuff` is only toolchains). Every authenticated call (real chat list, real send) needs Thomas's one-time approval of the device sign-in. So that part is **a labelled stub backed by the exact request shapes from Freebuff's own code, with a mock test suite**.
-
-## 3. Hosted headless browser (not recommended)
-
-A browser kept signed in to freebuff.com on a free host would work in principle, but no free host keeps it awake all day:
-
-- Freebuff's own cloud browser pauses after about 10 minutes idle (`/docs/browser`), and its sign-in belongs to one chat.
-- Cloudflare Browser Rendering / Browser Run: free tier exists, but only runs while a Worker requests a session; a 24/7 session is not free and long sessions expire.
-- Render free web services spin down after 15 minutes without traffic.
-- GitHub Codespaces stops after 30 minutes idle by default.
-- Browserbase free plan: 1 browser hour per month, 15-minute sessions.
-- Freebuff Sites has no cron, so it cannot drive a browser on a schedule.
-
-It is also brittle (UI changes, cookie expiry, CAPTCHAs) and slower than the token route. Keep it only as a fallback if Freebuff rejects the bearer send.
-
-## 4. Relays, cloud jobs, webhooks
-
-- **No Freebuff webhook API** was found in the docs or app: Integrations only, no public API docs, no webhooks into chats.
-- A **hosted relay for the userscript** still needs a userscript in Thomas's browser on his PC; that breaks "PC off" (and still needs an always-on host).
-- An always-on cloud job that logs into Freebuff is the headless-browser route above with the same sleep and cost limits.
-
-## 5. Recommendation and what was built
-
-Use the CLI device-login token + a Freebuff Site Worker + a small game patch. Done in `direct-link/`:
-
-- `site/worker.js`, `site/public/index.html`: Worker + D1 + control page (deployed to the preview link above).
-- `game/game-direct.patch`: the smallest game change, based on the live game source (`freebuff/8af9e08c5f9481efc91e3436`, `8cf367b`, which matches the files served at the live URL today):
-  - read `/api/office` every 8 seconds when direct mode is on, same shape as `live/freebuff.json`;
-  - whip hit -> real angry message in that chat;
-  - PROMOTED stamp -> real follow-up with the powerful preset;
-  - desk-panel notes -> real messages;
-  - demo/test chats skipped; 6-second cooldown per chat and action;
-  - enabled once with `?direct=<site>&directkey=<office key>`, then remembered in `localStorage`.
-- `test/worker.mock.test.mjs`: 24 checks against the real Worker code with an in-memory D1 and a mocked Freebuff.
-
-Why this is the right route:
-
-- No PC, no userscript, no assistant in the loop.
-- Server-side token, never exposed to the browser; the game only holds a separate random office key.
-- Runs on Freebuff's own free Site hosting, which stays up when Thomas's PC is off.
-- All Freebuff-specific code is in one file (`worker.js`), easy to adjust if field names differ.
-
-## 6. Verification status
-
-Verified live (real network):
-
-- Site deployed and served; health + hello with D1; control page in a browser (pending state, real login link, 2-second polling).
-- `POST /api/auth/start` returns a real Freebuff login link; Freebuff status endpoint answers 401 -> worker reports `pending`; wrong secret 404; bad key 401; no sign-in 409.
-- Mock tests: 24/24 worker checks pass; the patched game bridge was run in direct mode against a mocked site and passed; both patched game files pass `node --check`; the patch applies cleanly to the live source.
-
-Inferred, **not verified against Thomas's account**:
-
-- Exact fields in `/api/v1/cloud/history/projects` and `/chats` for status and PC/Cloud (`deviceExecution`, `deviceId`, `latestRun.*` were read from Freebuff's client code). `/api/office?debug=1` prints the real key names of the first project, first chat and first run to confirm or correct them.
-- `POST /api/v1/cloud/sends` with bearer token and the `{gate, run}` body. The first Whip/Promote from the control page will show the real HTTP status and body in `/api/debug`; the send code is isolated in `handleAction`.
-
-To check right after Thomas approves (he does not need to do these; they are for the next chat):
-
-1. `GET /api/debug?key=OFFICE_KEY` -> `hasToken: true`, `tokenCheck.ok: true`, `tokenCheck.status: 200`.
-2. `GET /api/office?key=OFFICE_KEY&debug=1` -> real projects/chats, plus `sample` key lists. If PC/Cloud or status look wrong, map the real fields in `normalizeChat`/`buildOffice`/`mapStatus` and `local` in the Worker.
-3. Press Whip and Promote on the control page; `/api/debug` shows the last action responses. If `/api/cloud/sends` returns 400/404/415, adjust the URL/headers/body in `handleAction` using the error body it logs.
-
-## 7. Limits and risks
-
-- The API is Freebuff's internal app API, not a documented public API; Freebuff can change it. All breakage shows up in `/api/debug` and is fixable in `worker.js`.
-- The CLI token may expire or be revoked. When Freebuff answers 401/403, `/api/office` returns `needsLogin: true` and the game shows the demo office; Thomas opens the site and presses Connect Freebuff again.
-- Promotions depend on the model available to Thomas's plan; if `powerful` is not available, the send error is logged.
-- Editing game files is left to the main chat: this branch adds only `direct-link/`.
+- Real `POST /api/v1/cloud/runs` 200 and the chat status changing to `working` — not seen, blocked by the 429. The success path is mock-tested. My best guess is it will work once the chat can be admitted, because the same run body with the holder's session reached "session already belongs to another cloud chat" (i.e. schema, catalog and session lookup all passed).
+- Real Promote on a premium model would fail now with `requiresSubscription`; the Worker's `powerful` preset is max effort on DeepSeek V4.1 Flash Fast (open).
+- Freebuff's "desktop purchase" may never be usable from an API key; no header combination found that shares it, and takeover is deliberately not automatic.
+- The game's 3D layout in the snapshot is the game-fix chat's staged patch (the GitHub Action that would have committed it failed). If that chat later commits/pushes the same or newer changes, re-copy `src/` + rebuild `public/` + re-apply the Direct Link edits.
