@@ -1,0 +1,49 @@
+name: live-feed-upload
+
+on:
+  push:
+    branches: [freebuff/8af9e08c5f9481efc91e3436]
+    paths:
+      - '.upload-tmp/READY'
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply the live-feed patch and push
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat .upload-tmp/part-* > /tmp/game.b64
+          echo "2dce45b0935a5e52572336587dd565fa85a780e9cec4fda1d52cf3496cfbb16b  /tmp/game.b64" | sha256sum -c -
+          base64 -d < /tmp/game.b64 | gzip -dc > /tmp/game.patch
+          echo "366294c43b8086843a688d98987694ba7fe1cea99862cd24bf27743193a11321  /tmp/game.patch" | sha256sum -c -
+          git apply --index /tmp/game.patch
+          sha256sum -c <<'SUMS'
+          387ef55bfdb7e7ca3f1cef0ac78cd5d9368df6deafad2de73d4922a00dccb00b  README.md
+          e52b48ab1ff1a78151c1496da948b1da65049b6e187a9831db580e7dcfab63fa  bridge.mjs
+          c3e9f6a80480e701b20046c6b24650d1829d3a6cd7e6cb621aa908a9f411e2e4  index.html
+          b43ebb36e859f27a3ebf77b2476b0deacbe8999528bda554c8af93e1b71694df  package.json
+          00314691dd226f0edd3c1990679893ff6bec774faf5fff834c8a867de085f44d  server.mjs
+          381d1b97106fc297dd1d9ea8bef24ecd83fcb345cd7dff0811572c46468bd07c  src/bridge.js
+          23d4514c8de56c9cdc0bf0a362cadbcc061b2dcfbad06ba2dd5118658c99c3cf  src/main.js
+          471b4b067a1c4fbacfecfac5b36be90f66d40fa1c6ec17f6813393fb62aacaaa  src/props.js
+          2dda8302d698e0f1fe2c7ad57d150fbf9651a52c4a66d4b3e2865f84813438ec  src/style.css
+          b05dc421dfee18fd2e35b0627745fb8ef7b9a326e514a92e27fb4748d4bbe7cc  src/worker.js
+          d3415275bd7817a798e1a8e52cf6cd8efb349d857af6a217154695c0a749aa46  src/world.js
+          857c9f4cfb6f52f107946fdaea9c0448cc246301017e27b3b3d507d08f135346  start.mjs
+          003c55d336352322291bce5a3ab7038c08f2a60245b5c4dd39891373112a8ca5  test/ragecheck.mjs
+          31004fa8de8815908debc1dacd8a1b11723396afd5e9e04c4c850771780c8071  userscript/buffy-office-bridge.user.js
+          83d214830136e345d964ba7649678e4c9c851c2c9948d09407b2063db8e7f1bb  live/freebuff.json
+          SUMS
+          rm -rf .upload-tmp .github/workflows/live-feed-upload.yml
+          git add -A
+          git -c user.name='Buffy' -c user.email='buffy@freebuff.local' commit -m "Show real Freebuff chats live from the site, plus the local bridge for Claude and ChatGPT"
+          git push origin HEAD:freebuff/8af9e08c5f9481efc91e3436
