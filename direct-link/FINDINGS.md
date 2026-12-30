@@ -6,7 +6,8 @@ Date: 2026-12-30. Author: Buffy (Freebuff chat `e15d392d3cbf44b14578167d`).
 
 - **Reads work** with the saved bearer token on `https://www.codebuff.com`: `GET /api/v1/cloud/history/*` (7 projects / 17 chats shown after filtering archived and side chats).
 - **Free Whip/Message/Demote session admission now works**: the worker picks the plain **DeepSeek V4.1 Flash** row `m-8db1ccbba6` from the live catalog and sends `x-freebuff-acting-user-id: <connected user id>` on admission (the header Freebuff Web's own sends use). Freebuff answers **200 `active`** at 0 Freebucks and the session lasts one hour. Without that header the same admission is **429 `rate_limited`** (Freebucks pool, price 10, balance 0, 105/105 used).
-- **The cloud run still does not land.** `POST /api/v1/cloud/runs` answers **409 `Start a session before running in the cloud.`** for every finished chat, because the chat's attachment has `session: null` and `claimEnded: true`. A new session admitted through the API token is not bound to the chat's claim, and no Cloud API endpoint was found that binds it.
+- **The token-only cloud run still does not land.** `POST /api/v1/cloud/runs` answers **409 `Start a session before running in the cloud.`** for every finished chat, because the chat's attachment has `session: null` and `claimEnded: true`. A new session admitted through the API token is not bound to the chat's claim, and no Cloud API endpoint was found that binds it.
+- **New send path: Freebuff Web cookie gateway.** `POST /api/session/cookie` (office key) stores a browser session cookie in D1 under `session_cookie`. When it is present, `handleAction` sends through `POST https://freebuff.com/api/workspace/cloud/sends` instead of `cloud/runs` (details in section 7). The route is mock-tested and deployed; it needs a real cookie from Thomas to be proven live.
 - **Demote is implemented** in the worker (`action: "demote"` and `preset: "free"`), the office game (Demote button + `window.__office.demote`), and the control page (Demote to free button).
 
 ## 1. Presets and actions (worker)
@@ -83,6 +84,21 @@ Earlier live proof from this session: admission with the acting header returned 
 
 ## 6. Not verified / guesses
 
-- A real `POST /api/v1/cloud/runs` 200, the chat changing to `working`, and a reply from the chat were **not** observed; blocked by the 409 above. The success path is covered by the mock test only.
-- The Demote button in the 3D office and the control page were deployed and the served `/src/main.js` + `/control` HTML contain the code, but the UI was **not visually viewed** in a browser this turn. The game source with the Demote button was applied in the generated site copy and captured in `game-direct.patch`.
-- Best guess for a real fix: send from a surface that holds a Freebuff Web session cookie (the web app or desktop workspace window), or have Freebuff expose claim binding on the bearer API. Nothing on the worker side can create that claim today.
+- A real `POST /api/v1/cloud/runs` 200, the chat changing to `working`, and a reply from the chat were **not** observed on the token route; blocked by the 409 above. The token success path is covered by the mock test only.
+- The Demote button in the 3D office and the control page were deployed and the served `/src/main.js` + `/control` HTML contain the code, but the UI was **not visually viewed** in a browser.
+- The cookie gateway route has not answered a live request yet. Its request and response handling are covered by the mock test only.
+
+## 7. Freebuff Web cookie gateway (new)
+
+- `POST /api/session/cookie` (header `x-office-key`, body `{ "cookie": "<full Cookie header value>" }`) stores the cookie under D1 key `session_cookie` and clears the last gateway status. It rejects missing/malformed cookies (400), never returns the value, never logs it and is removed by `/api/disconnect`.
+- `GET /api/session/status` (office key) returns only `{ ok, hasCookie, lastGatewayStatus }`. `lastGatewayStatus` is the last HTTP status from `cloud/sends` (`null` before the first try).
+- When `session_cookie` is stored, `handleAction` resolves the chat, attachment `instanceId`, catalog row and effort as before, then sends:
+  - `POST https://freebuff.com/api/workspace/cloud/sends`
+  - Headers: `Cookie: <stored>`, `Origin: https://freebuff.com`, `Referer: https://freebuff.com/`, `x-freebuff-cloud-questions: 1`, `content-type: application/json`. No bearer `Authorization` header.
+  - Body: `{ gate: true, run: { workspaceId: chatId, projectId?, runId, instanceId: <attachment instanceId>, prompt, model: <catalog handle>, agentMode, injectedAgentsMd: true, effort? } }`.
+  - No `/api/v1/freebuff/session/admission` and no `/api/v1/cloud/runs` call on this path.
+- Gateway handling: 2xx without `ok:false`/`error` is success; the returned run id (`run.id`, `runId`, `id`, `result.run.id`, ...) becomes `runId` (the request id is kept as `requestedRunId`). 401/403 returns `ok:false`, `step:"gateway"`, `needsSignIn:true` and a message to sign in again and post the new cookie. Any other failure returns `step:"gateway"` with `gatewayStatus` and the error.
+- The full gateway response is stored in the action log and returned as `gatewayResponse`, after `sanitizeForLog` removes cookie/auth/token/secret keys and replaces the stored cookie string and bearer tokens with `[redacted]`. The cookie is never in `/api/debug`, `/api/session/status` or any action result.
+- With no cookie stored, the old token route (admission + `cloud/runs`, fallback rows, session release on refusal) is unchanged.
+- Mock test: 65 checks pass, including gateway success for whip/promote/demote/message, exact headers and body shape, 401/403 `needsSignIn`, status code reporting, cookie redaction in results/logs/debug, and token fallback with no cookie.
+- Live status: endpoint deployed; waiting for Thomas to post a real cookie from a signed-in browser session.
