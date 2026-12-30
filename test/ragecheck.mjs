@@ -1,0 +1,540 @@
+// Headless check for AI Slaves 3D World.
+//
+//   npm test
+//
+// First time only, install Playwright's browser:
+//   npx playwright install chromium
+//
+// The check starts its own game server and bridge on free local ports. It does not touch
+// servers you already have open. It uses forced simulation steps for physics and movement,
+// because headless browsers throttle the animation loop while synthetic keys are held.
+// Pages are opened one at a time: headless software WebGL struggles with two 3D pages at once.
+//
+// Optional environment overrides used by some CI images:
+//   BUFFY_TEST_CHROMIUM   path to a Chromium executable
+//   BUFFY_TEST_SPARTICUZ  path to @sparticuz/chromium's build/index.js
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let passed = 0;
+
+function check(condition, label, detail = '') {
+  if (condition) {
+    passed++;
+    console.log(`  PASS  ${label}`);
+    return;
+  }
+  throw new Error(`${label}${detail ? ` (got: ${detail})` : ''}`);
+}
+
+async function freePort() {
+  const srv = net.createServer();
+  await new Promise((resolve, reject) => {
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', resolve);
+  });
+  const port = srv.address().port;
+  await new Promise((resolve) => srv.close(resolve));
+  return port;
+}
+
+function startProcess(script, env) {
+  const child = spawn(process.execPath, [path.join(ROOT, script)], {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  const log = [];
+  child.stdout.on('data', (chunk) => log.push(String(chunk)));
+  child.stderr.on('data', (chunk) => log.push(String(chunk)));
+  child.getLog = () => log.join('').trim();
+  return child;
+}
+
+async function stopProcess(child) {
+  if (!child) return;
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  try { child.kill(); } catch { /* already gone */ }
+  await Promise.race([once(child, 'exit'), sleep(1200)]);
+  if (child.exitCode === null && child.signalCode === null) {
+    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+  }
+}
+
+async function waitFor(fn, label, timeoutMs = 10000, everyMs = 100) {
+  const started = Date.now();
+  let lastError = null;
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const value = await fn();
+      if (value) return value;
+    } catch (err) {
+      lastError = err;
+    }
+    await sleep(everyMs);
+  }
+  throw new Error(`Timed out after ${timeoutMs} ms waiting for ${label}${lastError ? ` (${lastError.message})` : ''}`);
+}
+
+async function waitForHttp(url, label, timeoutMs = 10000) {
+  await waitFor(async () => {
+    try {
+      const res = await fetch(url);
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, label, timeoutMs);
+}
+
+function trackPageErrors(page, sink) {
+  page.on('pageerror', (err) => sink.push(String((err && err.stack) || err)));
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return;
+    const text = msg.text();
+    // With the bridge deliberately off, the browser logs failed fetches. Those are expected.
+    if (/ERR_CONNECTION_REFUSED|Failed to load resource|net::ERR_/.test(text)) return;
+    sink.push(text);
+  });
+}
+
+async function launchBrowser() {
+  const glArgs = ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+  let executablePath;
+  let args = glArgs;
+  if (process.env.BUFFY_TEST_SPARTICUZ) {
+    const mod = await import(pathToFileURL(process.env.BUFFY_TEST_SPARTICUZ).href);
+    const spart = mod.default || mod;
+    executablePath = await spart.executablePath();
+    args = [...spart.args, ...glArgs];
+  } else if (process.env.BUFFY_TEST_CHROMIUM) {
+    executablePath = process.env.BUFFY_TEST_CHROMIUM;
+  }
+  try {
+    return await chromium.launch({ headless: true, executablePath, args });
+  } catch (err) {
+    console.error('\nCould not start Playwright Chromium.');
+    console.error('Install it once with:  npx playwright install chromium');
+    console.error(`Launch error: ${err.message}\n`);
+    throw err;
+  }
+}
+
+async function openGame(context, pageUrl, sink) {
+  const page = await context.newPage();
+  trackPageErrors(page, sink);
+  await page.goto(pageUrl, { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => window.__office && window.__office.ready === true, null, { timeout: 30000 });
+  return page;
+}
+
+const REPORT = {
+  site: 'freebuff',
+  siteLabel: 'Freebuff',
+  pageUrl: 'https://freebuff.com/',
+  projects: [
+    {
+      name: 'AI Slaves 3D World',
+      chats: [
+        { title: 'Make the office live', status: 'working', lastMessage: 'Wiring the bridge now.', url: 'https://freebuff.com/chat/abc1', active: true },
+        { title: 'Polish the ragdoll bouncing', status: 'waiting', lastMessage: '', url: 'https://freebuff.com/chat/abc2', active: false }
+      ]
+    },
+    {
+      name: 'Website Redesign',
+      chats: [
+        { title: 'Make the logo 40% bigger', status: 'done', lastMessage: 'Logo is now legally too big.', url: 'https://freebuff.com/chat/xyz1', active: false }
+      ]
+    }
+  ]
+};
+
+async function main() {
+  const gamePort = await freePort();
+  const bridgePort = await freePort();
+  const gameUrl = `http://127.0.0.1:${gamePort}`;
+  const bridgeUrl = `http://127.0.0.1:${bridgePort}`;
+  const pageUrl = `${gameUrl}/?bridge=${encodeURIComponent(bridgeUrl)}`;
+
+  let gameProc = null;
+  let bridgeProc = null;
+  let browser = null;
+
+  try {
+    gameProc = startProcess('server.mjs', { PORT: String(gamePort), HOST: '127.0.0.1' });
+    await waitForHttp(`${gameUrl}/health`, 'the game server');
+    browser = await launchBrowser();
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+
+    // ---------- 1. Demo office, bridge off ----------
+    console.log('\n[1] Demo office with the bridge off');
+    const errorsDemo = [];
+    const demoPage = await openGame(context, pageUrl, errorsDemo);
+    await waitFor(() => demoPage.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo mode', 8000);
+    const demoState = await demoPage.evaluate(() => window.__office.getState());
+    check(demoState.demo === true, 'game reports demo mode');
+    check(demoState.workers === 17, 'demo office has 17 workers', String(demoState.workers));
+    check(demoState.projects.length === 4, 'demo office has 4 departments', String(demoState.projects.length));
+    check((await demoPage.locator('#modeBadge').textContent()) === 'DEMO OFFICE', 'badge says DEMO OFFICE');
+    const demoNote = await demoPage.locator('#overlayNote').textContent();
+    check(/Bridge not found/i.test(demoNote), 'start overlay explains that the bridge is off', demoNote);
+    const demoStats = await demoPage.locator('#stats').textContent();
+    check(/17 workers/.test(demoStats) && /4 departments/.test(demoStats), 'HUD shows 17 workers and 4 departments', demoStats);
+
+    // The canvas must really draw the 3D scene, not just exist.
+    const renderInfo = await waitFor(() => demoPage.evaluate(() => {
+      const r = window.__office.getRenderInfo();
+      return r.frames > 0 && r.calls > 0 ? r : null;
+    }), 'the canvas to draw a 3D frame', 15000);
+    check(renderInfo.frames > 0, 'requestAnimationFrame renders frames', `${renderInfo.frames} frames`);
+    check(renderInfo.calls > 0 && renderInfo.triangles > 0, 'the renderer draws scene geometry', `${renderInfo.calls} calls, ${renderInfo.triangles} triangles`);
+    check(renderInfo.canvas.width > 0 && renderInfo.canvas.height > 0, 'the WebGL canvas has a real size', JSON.stringify(renderInfo.canvas));
+
+    const extraDemo = await demoPage.evaluate(() => window.__office.getExtras());
+    check(extraDemo.floors.length === 3 && extraDemo.floors.map((f) => f.name).join('|') === 'Operations|Lobby & Reception|Break Room & Print', 'the building has three named floors', JSON.stringify(extraDemo.floors));
+    check(extraDemo.eggsTotal === 18 && extraDemo.eggsByFloor.join(',') === '6,6,6', 'the office has 18 golden eggs, 6 per floor', JSON.stringify({ total: extraDemo.eggsTotal, byFloor: extraDemo.eggsByFloor }));
+    check(extraDemo.chatter.categories === 18 && extraDemo.chatter.lines === 108 && extraDemo.chatter.phoneCalls === 7, 'the chatter pack has 18 categories, 108 lines and 7 phone calls', JSON.stringify(extraDemo.chatter));
+    check(extraDemo.ui.floorBadge === 'FLOOR 1 · OPERATIONS' && extraDemo.ui.eggBadge === 'EGG 0/18', 'HUD shows the floor and the egg counter', JSON.stringify(extraDemo.ui));
+    const hintText = ((await demoPage.locator('#hintStrip').textContent()) || '').replace(/\s+/g, ' ').trim();
+    check(/WASD/.test(hintText) && /Mouse click/.test(hintText) && /\bE\b/.test(hintText) && /1-4/.test(hintText), 'on-screen controls show WASD, mouse look on click, E and 1-4', hintText);
+    check(!/\bR\b/.test(hintText) && !/tidy/i.test(hintText), 'the hint strip has no extra tidy-up control', hintText);
+    const overlayControls = ((await demoPage.locator('#controlsList').textContent()) || '').replace(/\s+/g, ' ').trim();
+    check(!/Tidy every desk/i.test(overlayControls) && !/R Tidy/i.test(overlayControls), 'the start overlay has no tidy-up control on screen', overlayControls);
+    check(errorsDemo.length === 0, 'demo page has no uncaught errors', errorsDemo.join(' | '));
+    await demoPage.close();
+
+    // ---------- 2. Controls and tools, one page ----------
+    console.log('\n[2] Controls in drag-look mode, with forced simulation steps');
+    const errorsTools = [];
+    const toolsPage = await openGame(context, pageUrl, errorsTools);
+    await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugFallback();
+      o.debugTeleport(0, 22, 0, 0);
+      o.step(0.05);
+    });
+    const p0 = await toolsPage.evaluate(() => window.__office.getState().player);
+    const toolAudio = await toolsPage.evaluate(() => window.__office.getExtras().audio);
+    check(toolAudio.started === true && toolAudio.roomTone === true, 'the office room tone starts on the first interaction', JSON.stringify(toolAudio));
+
+    await toolsPage.keyboard.down('w');
+    await toolsPage.evaluate(() => window.__office.step(0.5));
+    await toolsPage.keyboard.up('w');
+    const p1 = await toolsPage.evaluate(() => window.__office.getState().player);
+    check(p0.z - p1.z > 1.5, 'W key walks forward', `z ${p0.z} -> ${p1.z.toFixed(2)}`);
+    check(Math.abs(p1.x - p0.x) < 0.05 && Math.abs(p1.yaw) < 0.01, 'W key walks straight ahead when looking straight', `x ${p1.x.toFixed(2)}, yaw ${p1.yaw.toFixed(3)}`);
+
+    await toolsPage.mouse.move(720, 450);
+    await toolsPage.mouse.down();
+    await toolsPage.mouse.move(885, 450, { steps: 8 });
+    await toolsPage.mouse.up();
+    const p2 = await toolsPage.evaluate(() => window.__office.getState().player);
+    check(Math.abs(p2.yaw - p1.yaw) > 0.2, 'dragging the mouse turns the camera', `yaw ${p1.yaw.toFixed(2)} -> ${p2.yaw.toFixed(2)}`);
+
+    for (const [key, expected] of [['2', 'newspaper'], ['3', 'spray'], ['4', 'stamp'], ['1', 'whip']]) {
+      await toolsPage.keyboard.press(key);
+      const selected = await toolsPage.evaluate(() => window.__office.getState().selectedTool);
+      check(selected === expected, `key ${key} selects ${expected}`, selected);
+    }
+
+    console.log('\n[3] A worker, ragdolls, props and all four tools');
+    const spawn = await toolsPage.evaluate(() => window.__office.spawnWorker({ title: 'QA Test Worker', status: 'working', lastMessage: 'Testing the ragdoll physics.' }));
+    check(spawn.ok === true, 'a test worker gets a desk', JSON.stringify(spawn));
+    const id = spawn.id;
+
+    const toolResults = await toolsPage.evaluate((workerId) => {
+      const o = window.__office;
+      const results = [];
+      for (const tool of ['whip', 'newspaper', 'spray', 'stamp']) {
+        const before = o.getWorkerPositions().find((w) => w.id === workerId);
+        const propsBefore = o.getPropPositions().filter((p) => p.title === 'QA Test Worker');
+        const hit = o.hitWorker(workerId, tool);
+        o.step(0.4);
+        const mid = o.getWorkerPositions().find((w) => w.id === workerId);
+        const bubbles = [...document.querySelectorAll('#bubbles .speech')].map((el) => el.textContent);
+        const moved = Math.hypot(mid.torso[0] - before.torso[0], mid.torso[1] - before.torso[1], mid.torso[2] - before.torso[2]);
+
+        let simSeconds = 0.4;
+        let returned = null;
+        for (let i = 0; i < 10; i++) {
+          o.step(1);
+          simSeconds += 1;
+          const w = o.getWorkerPositions().find((x) => x.id === workerId);
+          if (w.state === 'desk') {
+            returned = simSeconds;
+            break;
+          }
+        }
+
+        const propsAfter = o.getPropPositions().filter((p) => p.title === 'QA Test Worker');
+        let maxPropMove = 0;
+        for (const p of propsAfter) {
+          const old = propsBefore.find((x) => x.prop === p.prop && x.index === p.index);
+          if (old) maxPropMove = Math.max(maxPropMove, Math.hypot(p.pos[0] - old.pos[0], p.pos[1] - old.pos[1], p.pos[2] - old.pos[2]));
+        }
+        const after = o.getWorkerPositions().find((w) => w.id === workerId);
+        results.push({ tool, hitOk: hit.ok, stateAfterHit: mid.state, moved, stamp: mid.stamp, maxPropMove, returned, endState: after.state, bubbles });
+      }
+      return results;
+    }, id);
+
+    for (const r of toolResults) {
+      check(r.hitOk === true, `${r.tool}: the hit is accepted`);
+      check(r.stateAfterHit === 'ragdoll', `${r.tool}: worker becomes a ragdoll`, r.stateAfterHit);
+      check(r.moved > 0.15, `${r.tool}: torso moves at least 0.15 m in 0.4 s`, `${r.moved.toFixed(3)} m`);
+      check(r.maxPropMove > 0.05, `${r.tool}: desk props get knocked around`, `${r.maxPropMove.toFixed(3)} m`);
+      if (r.tool === 'stamp') check(/^(PROMOTED|FIRED)$/.test(r.stamp), 'stamp marks the worker PROMOTED or FIRED', r.stamp);
+      check(r.returned !== null && r.endState === 'desk', `${r.tool}: worker walks back to the desk`, `${r.endState} at ${r.returned}s`);
+    }
+    const reactionBubbles = toolResults.flatMap((r) => r.bubbles || []);
+    check(reactionBubbles.some((t) => /YOWCH|WHIP|TYPING|FEELINGS|AWAKE|CONTRACT/.test(t)), 'a whip hit puts a chatter line in a speech bubble', reactionBubbles.join(' | '));
+    check(reactionBubbles.some((t) => /READING|WHAP|PAPER CUT|BAD HUMAN|BUFFY|PRINTED/.test(t)), 'a newspaper hit puts a chatter line in a speech bubble', reactionBubbles.join(' | '));
+
+    // ---------- 4. The proper building: lift, ringing phones, golden eggs ----------
+    console.log('\n[4] Multi-floor office: lift, phones and golden eggs');
+    const liftStart = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugTeleport(23.4, 23.6, 0, 0);
+      o.step(0.1);
+      return { prompt: document.getElementById('prompt').textContent, snap: o.lift.snapshot(), floor: o.getState().floor };
+    });
+    check(liftStart.floor === 0 && /Take the lift to Lobby & Reception/.test(liftStart.prompt), 'standing inside the open lift shows the prompt for the next floor', liftStart.prompt);
+
+    await toolsPage.keyboard.press('e');
+    const rideUp = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      let sawMoving = false;
+      let sawRiding = false;
+      let maxCamY = 0;
+      for (let i = 0; i < 48; i++) {
+        o.step(0.25);
+        const s = o.getState();
+        if (s.lift.phase === 'moving') sawMoving = true;
+        if (s.lift.riding) sawRiding = true;
+        maxCamY = Math.max(maxCamY, s.camera.y);
+        if (s.floor === 1) break;
+      }
+      o.step(0.5);
+      const s = o.getState();
+      return { sawMoving, sawRiding, maxCamY, state: s, extras: o.getExtras(), prompt: document.getElementById('prompt').textContent };
+    });
+    check(rideUp.sawMoving && rideUp.sawRiding, 'E starts the lift and the player rides in the cabin', JSON.stringify({ moving: rideUp.sawMoving, riding: rideUp.sawRiding }));
+    check(rideUp.maxCamY > 4, 'the camera rises with the lift cabin', rideUp.maxCamY.toFixed(2));
+    check(rideUp.state.floor === 1 && rideUp.state.floorName === 'Lobby & Reception', 'the lift arrives on floor 2, Lobby & Reception', `${rideUp.state.floor} ${rideUp.state.floorName}`);
+    check(rideUp.state.lift.currentFloor === 1 && rideUp.state.lift.doorsOpen === true, 'the lift car is on floor 2 with its doors open', JSON.stringify(rideUp.state.lift));
+    check(Math.abs(rideUp.state.player.x - 23.4) < 0.05 && Math.abs(rideUp.state.player.z - 21.2) < 0.05, 'the player steps out in front of the lift doors on the new floor', JSON.stringify(rideUp.state.player));
+    check(Math.abs(rideUp.state.camera.y - 9.08) < 0.25, 'the camera sits at the lobby floor height', rideUp.state.camera.y.toFixed(2));
+    check(rideUp.extras.ui.floorBadge === 'FLOOR 2 · LOBBY & RECEPTION', 'floor badge updates to the lobby', rideUp.extras.ui.floorBadge);
+    check(rideUp.extras.audio.roomLevel === 1, 'room tone switches to the lobby bed', JSON.stringify(rideUp.extras.audio));
+
+    const prep2 = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.4);
+      o.debugTeleport(23.4, 23.6, 0, 0);
+      o.step(0.1);
+      return { prompt: document.getElementById('prompt').textContent, snap: o.lift.snapshot() };
+    });
+    check(/Take the lift to Break Room & Print/.test(prep2.prompt) && prep2.snap.doorsOpen === true, 'the lift prompt names Break Room & Print on floor 2', prep2.prompt);
+    await toolsPage.keyboard.press('e');
+    const rideUp2 = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      for (let i = 0; i < 48; i++) {
+        o.step(0.25);
+        if (o.getState().floor === 2) break;
+      }
+      o.step(0.5);
+      return { state: o.getState(), extras: o.getExtras() };
+    });
+    check(rideUp2.state.floor === 2 && rideUp2.state.floorName === 'Break Room & Print', 'the lift arrives on floor 3, Break Room & Print', `${rideUp2.state.floor} ${rideUp2.state.floorName}`);
+    check(Math.abs(rideUp2.state.camera.y - 16.48) < 0.25 && rideUp2.extras.ui.floorBadge === 'FLOOR 3 · BREAK ROOM & PRINT', 'floor 3 camera height and badge are correct', `${rideUp2.state.camera.y} / ${rideUp2.extras.ui.floorBadge}`);
+
+    const prep0 = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.4);
+      o.debugTeleport(23.4, 23.6, 0, 0);
+      o.step(0.1);
+      return { prompt: document.getElementById('prompt').textContent };
+    });
+    check(/Take the lift to Operations/.test(prep0.prompt), 'the lift wraps around to Operations from the top floor', prep0.prompt);
+    await toolsPage.keyboard.press('e');
+    const rideDown = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      for (let i = 0; i < 48; i++) {
+        o.step(0.25);
+        if (o.getState().floor === 0) break;
+      }
+      o.step(0.5);
+      return { state: o.getState(), extras: o.getExtras() };
+    });
+    check(rideDown.state.floor === 0 && rideDown.state.floorName === 'Operations' && rideDown.state.lift.currentFloor === 0, 'the lift returns to floor 1, Operations', `${rideDown.state.floor} ${rideDown.state.floorName}`);
+    check(Math.abs(rideDown.state.camera.y - 1.68) < 0.25 && rideDown.extras.ui.floorBadge === 'FLOOR 1 · OPERATIONS' && rideDown.extras.audio.roomLevel === 0, 'back on the operations floor: camera height, badge and room tone reset', `${rideDown.state.camera.y} / ${rideDown.extras.ui.floorBadge}`);
+
+    // A phone rings and is answered and hung up with the real E key.
+    const phoneRing = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugTeleport(-6.2, 19.8, 0, 0);
+      const p = o.phones.states().find((x) => x.index === 0);
+      o.phones.ring(0, 1234);
+      o.step(0.25);
+      o.debugLookAt(p.at.x, p.at.y + 0.13, p.at.z);
+      o.step(0.05);
+      const s = o.getState().phones.find((x) => x.index === 0);
+      return { state: s.state, lcd: s.lcd, prompt: document.getElementById('prompt').textContent };
+    });
+    check(phoneRing.state === 'ringing', 'a phone on the operations floor rings', JSON.stringify(phoneRing));
+    check(/Answer/.test(phoneRing.prompt), 'aiming at the ringing phone shows the Answer prompt', phoneRing.prompt);
+    await toolsPage.keyboard.press('e');
+    const phoneAnswered = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.15);
+      const s = o.getState().phones.find((x) => x.index === 0);
+      return { state: s.state, lcd: s.lcd, bubbles: [...document.querySelectorAll('#bubbles .speech')].map((el) => el.textContent), prompt: document.getElementById('prompt').textContent };
+    });
+    check(phoneAnswered.state === 'active', 'pressing E answers the ringing phone', JSON.stringify(phoneAnswered));
+    check(/Hang up/.test(phoneAnswered.prompt), 'after answering, the prompt offers to hang up', phoneAnswered.prompt);
+    check(phoneAnswered.bubbles.length > 0, 'the caller speaks in a speech bubble', phoneAnswered.bubbles.join(' | '));
+    await toolsPage.keyboard.press('e');
+    const phoneHungUp = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.1);
+      return o.getState().phones.find((x) => x.index === 0).state;
+    });
+    check(phoneHungUp === 'idle', 'pressing E again hangs up the phone', phoneHungUp);
+
+    const phoneFlows = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      const out = {};
+      o.phones.ring(0, 555);
+      out.ringing = o.phones.states()[0].state;
+      o.phones.answer(0);
+      out.answered = o.phones.states()[0].state;
+      o.phones.toggleHold(0);
+      out.held = o.phones.states()[0].state;
+      o.phones.toggleHold(0);
+      out.resumed = o.phones.states()[0].state;
+      o.phones.transfer(0);
+      out.transferred = o.phones.states()[0].state;
+      o.step(2.5);
+      out.afterTransfer = o.phones.states()[0].state;
+      o.phones.hangUp(0);
+      out.hungUp = o.phones.states()[0].state;
+      return out;
+    });
+    check(phoneFlows.ringing === 'ringing' && phoneFlows.answered === 'active' && phoneFlows.held === 'held' && phoneFlows.resumed === 'active' && phoneFlows.transferred === 'held' && phoneFlows.afterTransfer === 'active' && phoneFlows.hungUp === 'idle', 'phone hold, resume, transfer and hang-up all work', JSON.stringify(phoneFlows));
+
+    // A golden egg is collected with the real E key.
+    const eggAim = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.debugTeleport(0, 23.8, 0, 0);
+      o.debugLookAt(0, 1.3, 25.7);
+      o.step(0.05);
+      return { prompt: document.getElementById('prompt').textContent, before: o.getState().eggs };
+    });
+    check(/Collect golden egg \(1\/18\)/.test(eggAim.prompt) && eggAim.before.total === 18, 'aiming at a golden egg shows the Collect prompt', eggAim.prompt);
+    await toolsPage.keyboard.press('e');
+    const eggTaken = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      o.step(0.1);
+      const list = o.eggs.list();
+      return {
+        eggs: o.getState().eggs,
+        badge: document.getElementById('eggBadge').textContent,
+        toast: document.getElementById('toast').textContent,
+        collected: list.filter((e) => e.found).map((e) => e.id)
+      };
+    });
+    check(eggTaken.eggs.found === 1 && eggTaken.eggs.total === 18 && eggTaken.collected.length === 1, 'pressing E collects one of the 18 golden eggs', JSON.stringify(eggTaken));
+    check(eggTaken.badge === 'EGG 1/18' && /Golden egg 1\/18/.test(eggTaken.toast), 'the egg counter and toast update when an egg is collected', `${eggTaken.badge} / ${eggTaken.toast}`);
+
+    check(errorsTools.length === 0, 'controls, tools, lift and phone page has no uncaught errors', errorsTools.join(' | '));
+    await toolsPage.close();
+
+    // ---------- 5. Bridge: waiting -> live -> note -> lost -> demo ----------
+    console.log('\n[5] Bridge: waiting -> live -> note -> lost -> demo fallback');
+    bridgeProc = startProcess('bridge.mjs', { BRIDGE_PORT: String(bridgePort), BRIDGE_HOST: '127.0.0.1' });
+    await waitForHttp(`${bridgeUrl}/health`, 'the bridge');
+
+    const errorsLive = [];
+    const livePage = await openGame(context, pageUrl, errorsLive);
+    await waitFor(() => livePage.evaluate(() => window.__office.getState().badgeMode === 'demo-wait'), 'demo-wait badge with an empty bridge', 10000);
+    check((await livePage.locator('#modeBadge').textContent()).includes('WAITING FOR USERSCRIPT'), 'a bridge with no reports is labelled waiting for the userscript');
+
+    const reportRes = await fetch(`${bridgeUrl}/api/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(REPORT)
+    });
+    check(reportRes.ok, 'bridge accepts a report', `HTTP ${reportRes.status}`);
+    await waitFor(() => livePage.evaluate(() => window.__office.getState().badgeMode === 'live'), 'live mode', 10000);
+
+    const live = await livePage.evaluate(() => window.__office.getState());
+    check(live.demo === false, 'live mode is not demo data');
+    check(live.workers === 3, 'live office has one worker per reported chat', String(live.workers));
+    check(live.projects.length === 2, 'each reported project becomes a department', String(live.projects.length));
+    check(live.projects.map((p) => p.name).join('|') === 'AI Slaves 3D World|Website Redesign', 'department names come from reported projects', live.projects.map((p) => p.name).join('|'));
+    check(live.workerList.some((w) => w.title === 'Make the office live' && w.status === 'working'), 'reported chat title and status reach the 3D office');
+    check((await livePage.locator('#modeBadge').textContent()) === 'LIVE OFFICE', 'badge says LIVE OFFICE');
+    const liveNote = await livePage.locator('#overlayNote').textContent();
+    check(/LIVE OFFICE: 3 workers in 2 departments/.test(liveNote), 'start overlay describes the live office', liveNote);
+    const liveStats = await livePage.locator('#stats').textContent();
+    check(/3 workers/.test(liveStats) && /2 departments/.test(liveStats), 'HUD updates to live worker and department counts', liveStats);
+
+    const liveWorker = await livePage.evaluate(() => window.__office.getState().workerList.find((w) => w.title === 'Make the office live' && w.status === 'working' && w.state === 'desk'));
+    check(Boolean(liveWorker), 'the working live chat has a worker at a desk');
+    const opened = await livePage.evaluate((workerId) => window.__office.openDesk(workerId), liveWorker.id);
+    check(opened.ok === true && opened.panelOpen === true, 'desk panel opens for the live worker');
+    check((await livePage.locator('#panelTitle').textContent()) === 'Make the office live', 'desk panel shows the CRT chat title');
+    check((await livePage.locator('#panelMessage').textContent()) === 'Wiring the bridge now.', 'desk panel shows the last message');
+    check((await livePage.locator('#panelSite').textContent()) === 'Freebuff / AI Slaves 3D World', 'desk panel shows site and project');
+
+    const noteText = 'Ship the thing and stop polishing the ragdoll.';
+    await livePage.locator('#noteInput').fill(noteText);
+    await livePage.locator('#sendNoteBtn').click();
+    await waitFor(async () => (await livePage.locator('#noteFeedback').textContent()).includes('Note queued'), 'the "Note queued" message', 5000);
+
+    const outbox = await (await fetch(`${bridgeUrl}/api/outbox?site=freebuff`)).json();
+    const entry = (outbox.entries || []).find((e) => e.text === noteText);
+    check(Boolean(entry), 'the note appears in the bridge outbox');
+    check(entry.chatTitle === 'Make the office live' && entry.projectName === 'AI Slaves 3D World' && entry.site === 'freebuff', 'the queued note targets the right site, project and chat', JSON.stringify({ site: entry.site, title: entry.chatTitle, project: entry.projectName }));
+    check(entry.status === 'pending', 'the queued note starts as pending', entry.status);
+    const bridgeHealth = await (await fetch(`${bridgeUrl}/health`)).json();
+    check(bridgeHealth.pendingNotes === 1, 'bridge health counts the pending note', String(bridgeHealth.pendingNotes));
+
+    await stopProcess(bridgeProc);
+    bridgeProc = null;
+    await waitFor(() => livePage.evaluate(() => window.__office.getState().badgeMode === 'lost'), 'the bridge-lost badge', 12000);
+    check((await livePage.locator('#modeBadge').textContent()).includes('BRIDGE LOST'), 'badge says the bridge was lost');
+    const lostNote = await livePage.locator('#overlayNote').textContent();
+    check(/Bridge stopped answering/i.test(lostNote), 'overlay note explains that the bridge stopped', lostNote);
+
+    await livePage.reload({ waitUntil: 'domcontentloaded' });
+    await livePage.waitForFunction(() => window.__office && window.__office.ready === true, null, { timeout: 30000 });
+    await waitFor(() => livePage.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo mode after reload with the bridge off', 8000);
+    check((await livePage.locator('#modeBadge').textContent()) === 'DEMO OFFICE', 'reloading with the bridge off shows the clearly labelled demo office');
+    check(errorsLive.length === 0, 'bridge page has no uncaught errors', errorsLive.join(' | '));
+
+    console.log(`\nAll ${passed} checks passed.`);
+  } catch (err) {
+    console.error(`\nFAILED: ${(err && err.stack) || err}`);
+    if (bridgeProc && bridgeProc.getLog) console.error(`--- bridge log ---\n${bridgeProc.getLog()}`);
+    if (gameProc && gameProc.getLog && gameProc.exitCode !== null) console.error(`--- game server log ---\n${gameProc.getLog()}`);
+    process.exitCode = 1;
+  } finally {
+    await stopProcess(bridgeProc);
+    await stopProcess(gameProc);
+    if (browser) {
+      try { await browser.close(); } catch { /* ignore */ }
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error('FAILED:', (err && err.stack) || err);
+  process.exitCode = 1;
+});
