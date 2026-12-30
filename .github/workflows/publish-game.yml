@@ -55,6 +55,9 @@ jobs:
           cp /tmp/deps/package/examples/jsm/utils/BufferGeometryUtils.js vendor/addons/utils/
           cp /tmp/deps/cannon/package/dist/cannon-es.js vendor/
 
+          # The game checkout must not be committed as a submodule entry.
+          rm -rf game .gitmodules
+
           git add -A
           if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish the assembled 3D office game with the live Freebuff feed"
