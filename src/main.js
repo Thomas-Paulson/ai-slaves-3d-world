@@ -63,7 +63,9 @@ dom.game.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 
-const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 180);
+// A phone held upright has a very narrow side-to-side view, so open the lens a little there.
+const fovFor = () => (window.innerWidth / window.innerHeight < 0.75 ? 82 : 72);
+const camera = new THREE.PerspectiveCamera(fovFor(), window.innerWidth / window.innerHeight, 0.05, 180);
 camera.rotation.order = 'YXZ';
 camera.position.set(0, 1.68, 23.6);
 scene.add(camera);
@@ -355,6 +357,11 @@ function updateBubbles() {
       removeBubbleAt(i);
       continue;
     }
+    const anchorFloor = b.anchor && b.anchor.spot ? (b.anchor.spot.floor || 0) : (b.anchor === buffyAnchor ? 0 : null);
+    if (anchorFloor !== null && anchorFloor !== state.floor) {
+      b.el.style.display = 'none';
+      continue;
+    }
     b.anchor.getHeadWorld(TMP_A);
     TMP_A.y += 0.12;
     TMP_A.project(camera);
@@ -393,30 +400,24 @@ function collidesAt(x, z) {
   return false;
 }
 
-// Hide everything that belongs to the Operations hall (floor 0) while the player is upstairs.
-function hideOperationsLayer() {
-  if (state.office) state.office.root.visible = false;
-  if (state.props) state.props.root.visible = false;
+// Keep each worker on the floor where its desk stands.
+function syncWorkerVisibility() {
   for (const w of state.workers) {
-    w.root.visible = false;
-    for (const m of w.ragdollMeshes) m.visible = false;
+    const on = (w.spot.floor || 0) === state.floor;
+    if (w.state === 'ragdoll') {
+      if (w.root.visible) w.root.visible = false;
+      for (const m of w.ragdollMeshes) m.visible = on;
+    } else {
+      w.root.visible = on;
+    }
   }
 }
 
-// Show only the layers of the current floor: tower floor, phones, eggs, and (on floor 0) the office.
+// Show only the layers of the current floor: that floor's shell, its departments, desks, workers, phones and eggs.
 function applyFloorVisibility() {
-  const onOps = state.floor === 0;
-  if (state.office) state.office.root.visible = onOps;
-  if (state.props) state.props.root.visible = onOps;
-  for (const w of state.workers) {
-    if (onOps) {
-      w.root.visible = w.state !== 'ragdoll';
-      for (const m of w.ragdollMeshes) m.visible = true;
-    } else {
-      w.root.visible = false;
-      for (const m of w.ragdollMeshes) m.visible = false;
-    }
-  }
+  if (state.office) state.office.setVisibleFloor(state.floor);
+  if (state.props) state.props.root.visible = true;
+  syncWorkerVisibility();
   if (state.tower) state.tower.showFloor(state.floor);
   if (state.phones) state.phones.setFloor(state.floor);
   if (state.eggs) state.eggs.setFloor(state.floor);
@@ -471,7 +472,7 @@ function rebuildOffice() {
   clearBubbles();
 
   state.layout = computeLayout(state.projects);
-  state.office = createOffice(scene, physics, state.layout);
+  state.office = createOffice(scene, physics, state.layout, state.tower);
   state.props = new PropSystem(scene, physics, state.layout);
   state.workers = state.layout.spots.map((spot, i) => new Worker({
     scene,
@@ -480,7 +481,7 @@ function rebuildOffice() {
     index: i,
     onSay: (worker, text, kind) => addBubble(worker, text, kind),
     onSit: (worker) => state.props?.resetChair(worker.spot),
-    findFreeSpot: state.office.findFreeSpot
+    findFreeSpot: (x, z, floor) => state.office.findFreeSpot(x, z, floor)
   }));
   state.workerById = new Map(state.workers.map((w) => [w.id, w]));
   state.signature = signatureOf(state.projects);
@@ -660,16 +661,21 @@ function pickAim({ range, coneCos, kinds }) {
     if (!best || score < best.score) best = { kind, obj, point: point.clone(), score, dist };
   };
   const onOps = state.floor === 0;
-  if (onOps && kinds.includes('worker')) {
-    for (const w of state.workers) consider('worker', w, w.getAimPoint(TMP_A), 0);
-  }
-  if (onOps && kinds.includes('desk')) {
+  if (kinds.includes('worker')) {
     for (const w of state.workers) {
-      consider('desk', w, TMP_A.set(w.spot.x, DESK_TOP + 0.5, w.spot.deskZ + 0.4), 0.02);
+      if ((w.spot.floor || 0) === state.floor) consider('worker', w, w.getAimPoint(TMP_A), 0);
     }
   }
-  if (onOps && kinds.includes('prop') && state.props) {
-    for (const t of state.props.getPropTargets()) consider('prop', t, t.point, 0.025);
+  if (kinds.includes('desk')) {
+    for (const w of state.workers) {
+      if ((w.spot.floor || 0) !== state.floor) continue;
+      consider('desk', w, TMP_A.set(w.spot.x, DESK_TOP + 0.5 + (w.spot.baseY || 0), w.spot.deskZ + 0.4), 0.02);
+    }
+  }
+  if (kinds.includes('prop') && state.props) {
+    for (const t of state.props.getPropTargets()) {
+      if ((t.spot.floor || 0) === state.floor) consider('prop', t, t.point, 0.025);
+    }
   }
   if (onOps && kinds.includes('buffy') && state.office) {
     consider('buffy', state.office.buffy, state.office.buffy.aimPoint, 0.01);
@@ -1080,8 +1086,8 @@ function stepSim(dt) {
   if (state.rig) state.rig.update(dt);
   toolView.update(dt, simTime, player.moveAmount);
 
-  // Workers rebuild their meshes when they return to a desk, so hide the hall every frame upstairs.
-  if (state.floor !== 0) hideOperationsLayer();
+  // Keep every worker and ragdoll on the floor where its desk stands.
+  syncWorkerVisibility();
 
   // While riding, the cabin is sealed: no room bubbles should float over the doors.
   const riding = Boolean(state.tower?.lift.riding);
@@ -1090,15 +1096,15 @@ function stepSim(dt) {
   // Ambient office life: worker chatter, lobby/break-room talk, and the tannoy.
   if (!riding && simTime >= state.nextTalkAt) {
     state.nextTalkAt = simTime + 5.5 + Math.random() * 4.5;
-    if (state.floor === 0 && state.workers.length) {
-      const talkers = state.workers.filter((w) => w.state === 'desk');
+    if (state.workers.some((w) => w.state === 'desk' && (w.spot.floor || 0) === state.floor)) {
+      const talkers = state.workers.filter((w) => w.state === 'desk' && (w.spot.floor || 0) === state.floor);
       if (talkers.length) {
         const w = talkers[Math.floor(Math.random() * talkers.length)];
         const sleepy = w.effectiveMood() !== 'working';
         const cats = sleepy ? ['ambient.sleepy'] : ['ambient.typing', 'ambient.coffee', 'ambient.cubicle', 'ambient.boss'];
         const cat = cats[Math.floor(Math.random() * cats.length)];
         addBubble(w, ChatterPack.pick(cat, `${cat}-${w.index}-${state.ambientSerial++}-${simTime.toFixed(1)}`), '');
-        sfx.play('chatter', { x: w.spot.seatX, y: 1.4, z: w.spot.seatZ });
+        sfx.play('chatter', { x: w.spot.seatX, y: (w.spot.baseY || 0) + 1.4, z: w.spot.seatZ });
       }
     } else if (state.floor > 0 && state.tower) {
       const anchor = state.tower.getTalkAnchor(state.floor);
@@ -1354,6 +1360,7 @@ window.addEventListener('wheel', (e) => {
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
+  camera.fov = fovFor();
   camera.updateProjectionMatrix();
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -1457,9 +1464,11 @@ window.__office = {
       sourceLine: dom.sourceLine ? dom.sourceLine.textContent : '',
       feedUpdatedAt: state.feedUpdatedAt,
       feedRefreshMs: LIVE_FEED_REFRESH_MS,
-      projects: (state.layout?.departments || []).map((d) => ({ name: d.name, site: d.site, chats: d.spotIds.length, overflow: d.overflow })),
+      projects: (state.layout?.departments || []).map((d) => ({ name: d.name, site: d.site, chats: d.spotIds.length, overflow: d.overflow, floor: d.floor, room: d.room })),
+      rooms: (state.layout?.departments || []).map((d) => ({ name: d.name, floor: d.floor, room: d.room, cx: d.centerX, cz: d.centerZ, width: d.width, depth: d.depth })),
+      workerFloors: [0, 1, 2].map((f) => state.workers.filter((w) => (w.spot.floor || 0) === f).length),
       workers: state.workers.length,
-      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, status: w.status, state: w.state, mood: w.effectiveMood() })),
+      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, status: w.status, state: w.state, mood: w.effectiveMood(), floor: w.spot.floor || 0 })),
       selectedTool: state.selectedTool,
       floor: state.floor,
       floorShort: FLOOR_SHORT[state.floor],

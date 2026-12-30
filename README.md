@@ -55,6 +55,7 @@ The file `live/freebuff.json` holds the live Freebuff chat state. **Buffy refres
 The game fetches `live/freebuff.json` with a relative path, next to the page itself. That works on GitHub Pages and on `http://localhost:3000` alike. It fetches once on load and then every **30 seconds**.
 
 - When the file loads, the office is rebuilt from it: one department per project, one worker per chat. The real chat title shows on the screen and desk panel, and the real status shows as `WORKING`, `WAITING`, `DONE`, `FAILED` or `IDLE`.
+- Departments live inside the old three-floor office: the ground-floor Operations hall, the Lobby & Reception floor and the Break Room & Print floor. Each project gets its own room (with a desk for every chat, a floor mat and a sign that fits the room). You still get Buffy, the red carpet, the lift, reception, phones, the break room, the printers and the egg hunt.
 - A small line in the corner names the source and the age, for example **Freebuff live, updated 4 min ago**. The badge says **FREEBUFF LIVE**.
 - If the file is missing, empty or broken, the game falls back to the **local bridge** when it is running. If the bridge is off too, it shows the **demo office** with its **DEMO OFFICE** label.
 - The same corner line always names the source: `Freebuff live`, `This PC bridge` or `Demo data`.
@@ -74,7 +75,7 @@ The file looks like this:
 }
 ```
 
-`status` is one of `working`, `waiting`, `done`, `failed` or `idle`. Chats are grouped into departments by their project name. The office holds up to 12 departments, 15 chats per department and 48 workers. More than 8 departments switch the hall to three narrower zones per row so the desks stay roomy.
+`status` is one of `working`, `waiting`, `done`, `failed` or `idle`. Chats are grouped into departments by their project name. The building has 9 rooms in total (3 on each floor). When there are more projects than rooms, the largest rooms are split in two so rooms are reused, and the biggest projects get the roomiest rooms first. The office holds up to 18 departments, 15 chats per department and 48 workers. If a project has more chats than its room has desks, the sign shows `+N more` and the HUD counts them as `in the cloud`.
 
 ## Bridge routes
 
@@ -124,9 +125,12 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **244 items**, including:
+`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **265 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
+- the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
+- a 12-project feed reusing rooms (two departments per room) with no project or chat pushed out;
+- a 390x844 phone page with the real feed: CLOCK IN, a drawn 3D office, 18 workers at desks, the lift working with the touch button, the **FREEBUFF LIVE** badge and age line, and no console errors;
 - all five feed statuses (working, waiting, done, failed, idle) mapping to the right workers, and an updatedAt 4 minutes old showing **4 min ago**;
 - an empty file and a missing file both falling back to the demo office with the **DEMO OFFICE** label and the **Demo data** source line;
 - the demo office with the bridge off, and the fallback after the bridge stops;
@@ -148,7 +152,7 @@ The first time, run `npx playwright install chromium` if the browser is missing.
 | `live/freebuff.json` | Live Freebuff chat state, refreshed by Buffy on every wake. The game reads it from the site. |
 | `src/bridge.js` | Game side: reads the live feed every 30 seconds, polls the bridge `/state` every second, posts `/note`, holds the demo office. |
 | `src/main.js` | Game loop, input, tools, desk panel, badge. |
-| `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, departments. |
+| `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, departments. `world.js` places each department in a room of the three-floor building (`ROOM_DEFS`, `computeLayout`); workers and desks work on every floor. |
 | `src/tower.js`, `src/phones.js`, `src/eggs.js`, `src/lighting.js`, `src/audio.js`, `src/chatter.js`, `src/tools.js` | The other floors, lift, phones, eggs, lighting, sound, chatter and tools. |
 | `userscript/buffy-office-bridge.user.js` | Tampermonkey script for Freebuff, Claude and ChatGPT. `ADAPTERS` at the top holds the selectors. |
 | `test/ragecheck.mjs` | Headless check (`npm test`). |

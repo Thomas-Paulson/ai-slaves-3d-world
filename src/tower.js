@@ -32,12 +32,12 @@ export const PHONE_SPOTS = [
 
 // 18 golden eggs: 6 per floor. Positions are local to the floor (y is above the floor surface).
 export const EGG_SPOTS = [
-  { floor: 0, x: -24.6, y: 1.25, z: 23.6 },
+  { floor: 0, x: -25.6, y: 1.25, z: 15.0 },
   { floor: 0, x: 25.2, y: 1.35, z: 19.2 },
   { floor: 0, x: 0.0, y: 1.25, z: 25.7 },
   { floor: 0, x: 3.2, y: 1.55, z: -14.8 },
   { floor: 0, x: 7.4, y: 1.95, z: -18.3 },
-  { floor: 0, x: -20.0, y: 1.25, z: 19.2 },
+  { floor: 0, x: -3.6, y: 1.25, z: 20.4 },
   { floor: 1, x: 6.2, y: 1.62, z: -11.15 },
   { floor: 1, x: -13.0, y: 1.12, z: -1.35 },
   { floor: 1, x: -15.4, y: 0.82, z: 2.0 },
@@ -1226,6 +1226,13 @@ export function createOfficeTower({ scene, sfx = null }) {
     return anchors[level] || null;
   }
 
+  // Add a walk collider to a floor (used for the live departments placed in the rooms).
+  function addCollider(level, rect) {
+    const l = clamp(Math.round(Number(level) || 0), 0, FLOOR_COUNT - 1);
+    if (!rect) return;
+    colliders[l].push(rect);
+  }
+
   function dispose() {
     scene.remove(root);
     scene.remove(liftCarRoot);
@@ -1241,6 +1248,7 @@ export function createOfficeTower({ scene, sfx = null }) {
     floors,
     lift,
     floor0Obstacles: colliders[0],
+    addCollider,
     collidesAt,
     showFloor,
     update,

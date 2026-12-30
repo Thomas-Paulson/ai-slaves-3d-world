@@ -875,6 +875,31 @@ async function main() {
     check(/FREEBUFF LIVE: 18 workers in 9 departments/.test(feedOverlay) && /Freebuff live feed/.test(feedOverlay), 'the start overlay names the live feed', feedOverlay);
     check(feedState.feedRefreshMs === 30000, 'the live feed is set to refresh every 30 seconds', String(feedState.feedRefreshMs));
 
+    // The live departments sit in the rooms of the three-floor office, not on one huge board grid.
+    const roomFloors = feedState.rooms.map((r) => r.floor).sort().join(',');
+    check(feedState.rooms.length === 9 && roomFloors === '0,0,0,1,1,1,2,2,2' && new Set(feedState.rooms.map((r) => r.room)).size === 9, 'the 9 live departments use rooms on all three floors', roomFloors);
+    check(feedState.workerFloors.join(',') === '12,3,3', 'live workers sit at desks on the Operations, Lobby and Break Room floors', feedState.workerFloors.join(','));
+    const upperFloors = await feedPage.evaluate(() => {
+      const o = window.__office;
+      const s = o.getState();
+      const pos = o.getWorkerPositions();
+      const w1 = s.workerList.find((w) => w.floor === 1);
+      const w2 = s.workerList.find((w) => w.floor === 2);
+      return {
+        floor: s.floor,
+        floorBadge: document.getElementById('floorBadge').textContent,
+        y1: pos.find((w) => w.id === w1.id).torso[1],
+        y2: pos.find((w) => w.id === w2.id).torso[1],
+        atDesks: s.workerList.filter((w) => w.state === 'desk').length
+      };
+    });
+    check(upperFloors.floor === 0 && upperFloors.floorBadge === 'FLOOR 1 · OPERATIONS', 'the player starts on the Operations floor, looking at the office', `${upperFloors.floor} ${upperFloors.floorBadge}`);
+    check(Math.abs(upperFloors.y1 - 8.4) < 0.05 && Math.abs(upperFloors.y2 - 15.8) < 0.05, 'upper-floor workers stand at their own floor height', JSON.stringify({ y1: upperFloors.y1, y2: upperFloors.y2 }));
+    check(upperFloors.atDesks === 18, 'all 18 live workers are at desks in the office', String(upperFloors.atDesks));
+    const feedDomText = await feedPage.evaluate(() => document.body.textContent || '');
+    const listedTitles = expectedChats.map((c) => c.title).filter((t) => feedDomText.includes(t));
+    check(listedTitles.length === 0, 'the page shows no flat list of chat titles, only the 3D office', listedTitles.join(' | '));
+
     const realWorker = feedState.workerList.find((w) => w.title === 'AI slave office game');
     const realOpened = await feedPage.evaluate((workerId) => window.__office.openDesk(workerId), realWorker.id);
     check(realOpened.ok === true, 'desk panel opens for a live feed worker');
@@ -921,6 +946,33 @@ async function main() {
     await statusPage.close();
     await statusContext.close();
 
+    // More projects than rooms: rooms are reused (two departments per room), nothing is pushed out.
+    const manyFeed = {
+      updatedAt: new Date().toISOString(),
+      source: 'freebuff',
+      projects: Array.from({ length: 12 }, (_, i) => ({
+        name: `Many Project ${i + 1}`,
+        chats: [
+          { id: `m${i}a`, title: `Many chat ${i + 1} A`, status: 'done' },
+          { id: `m${i}b`, title: `Many chat ${i + 1} B`, status: 'waiting' }
+        ]
+      }))
+    };
+    const manyContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await manyContext.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(manyFeed) }));
+    const errorsMany = [];
+    const manyPage = await openGame(manyContext, pageUrl, errorsMany);
+    await waitFor(() => manyPage.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the 12-project feed', 12000);
+    const manyState = await manyPage.evaluate(() => window.__office.getState());
+    const manyRooms = new Set(manyState.rooms.map((r) => r.room));
+    check(manyState.projects.length === 12 && manyState.workers === 24, 'a 12-project feed puts 12 departments and 24 workers in the building', JSON.stringify({ depts: manyState.projects.length, workers: manyState.workers }));
+    check(manyState.overflowTotal === 0 && manyState.hiddenDepts === 0, 'no chat or project is pushed out when projects outnumber rooms', JSON.stringify({ overflow: manyState.overflowTotal, hidden: manyState.hiddenDepts }));
+    check(manyRooms.size === 9 && manyState.rooms.every((r) => [0, 1, 2].includes(r.floor)), 'rooms are reused across the floors when there are more projects than rooms', JSON.stringify(manyState.rooms.map((r) => `${r.room}@${r.floor}`)));
+    check(manyState.workerFloors.every((n) => n > 0), 'the 12-project feed keeps workers on all three floors', manyState.workerFloors.join(','));
+    check(errorsMany.length === 0, '12-project feed page has no uncaught errors', errorsMany.join(' | '));
+    await manyPage.close();
+    await manyContext.close();
+
     // Empty file: falls back to demo when the bridge is off.
     const emptyContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     await emptyContext.route('**/live/freebuff.json*', (route) => route.fulfill({
@@ -952,6 +1004,74 @@ async function main() {
     check(errorsMissing.length === 0, 'missing feed page has no uncaught errors', errorsMissing.join(' | '));
     await missingPage.close();
     await missingContext.close();
+
+    // ---------- 9. Phone size with the real live feed ----------
+    console.log('\n[9] Phone size (390x844) with the real live feed: CLOCK IN, office, lift, no chat list');
+    const livePhoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const errorsLivePhone = [];
+    const livePhone = await openGame(livePhoneCtx, pageUrl, errorsLivePhone);
+    await waitFor(() => livePhone.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the live feed on a phone page', 12000);
+    const liveStartBox = await livePhone.locator('#startBtn').boundingBox();
+    await livePhone.touchscreen.tap(liveStartBox.x + liveStartBox.width / 2, liveStartBox.y + liveStartBox.height / 2);
+    await waitFor(() => livePhone.evaluate(() => window.__office.getState().playing === true), 'touch play after CLOCK IN on the live feed', 4000);
+    await waitFor(() => livePhone.evaluate(() => { const r = window.__office.getRenderInfo(); return r.frames > 0 && r.calls > 0 && r.triangles > 0; }), 'a rendered 3D frame on the live phone page', 15000);
+    const livePhoneInfo = await livePhone.evaluate(() => {
+      const o = window.__office;
+      const s = o.getState();
+      const r = o.getRenderInfo();
+      const texts = document.body.textContent || '';
+      return {
+        overlayHidden: document.getElementById('overlay').classList.contains('hidden'),
+        playing: s.playing,
+        floor: s.floor,
+        floorBadge: document.getElementById('floorBadge').textContent,
+        badge: document.getElementById('modeBadge').textContent,
+        sourceLine: document.getElementById('sourceLine').textContent,
+        workers: s.workers,
+        workerFloors: s.workerFloors,
+        atDesks: s.workerList.filter((w) => w.state === 'desk').length,
+        rooms: s.rooms.map((x) => x.floor).join(','),
+        frames: r.frames,
+        calls: r.calls,
+        triangles: r.triangles,
+        canvas: r.canvas,
+        texts
+      };
+    });
+    check(livePhoneInfo.overlayHidden && livePhoneInfo.playing, 'tapping CLOCK IN starts play on the phone with the live feed');
+    check(livePhoneInfo.badge === 'FREEBUFF LIVE' && /^Freebuff live, updated (just now|\d+ (s|min|h) ago)$/.test(livePhoneInfo.sourceLine), 'the phone keeps the FREEBUFF LIVE badge and the age line', `${livePhoneInfo.badge} / ${livePhoneInfo.sourceLine}`);
+    check(livePhoneInfo.frames > 0 && livePhoneInfo.calls > 0 && livePhoneInfo.triangles > 0 && livePhoneInfo.canvas.width > 0, 'the 3D office is drawn on the phone canvas', JSON.stringify({ frames: livePhoneInfo.frames, calls: livePhoneInfo.calls, triangles: livePhoneInfo.triangles, canvas: livePhoneInfo.canvas }));
+    check(livePhoneInfo.workers === 18 && livePhoneInfo.atDesks === 18 && livePhoneInfo.workerFloors.join(',') === '12,3,3', 'the phone page has all 18 live workers at desks across the three floors', JSON.stringify({ workers: livePhoneInfo.workers, atDesks: livePhoneInfo.atDesks, floors: livePhoneInfo.workerFloors }));
+    check(livePhoneInfo.floor === 0 && livePhoneInfo.floorBadge === 'FLOOR 1 · OPERATIONS', 'the phone player starts in the Operations hall', `${livePhoneInfo.floor} ${livePhoneInfo.floorBadge}`);
+    const phoneTitles = expectedChats.map((c) => c.title).filter((t) => livePhoneInfo.texts.includes(t));
+    check(phoneTitles.length === 0, 'the phone page has no flat list of chat titles', phoneTitles.join(' | '));
+
+    const livePhoneLift = await livePhone.evaluate(() => {
+      const o = window.__office;
+      o.debugTeleport(23.4, 23.6, 0, 0);
+      o.step(0.2);
+      return { prompt: document.getElementById('prompt').textContent, floor: o.getState().floor };
+    });
+    check(livePhoneLift.floor === 0 && /ACT/.test(livePhoneLift.prompt) && /Take the lift to Lobby & Reception/.test(livePhoneLift.prompt), 'the phone player in the lift sees the ACT prompt for Lobby & Reception', livePhoneLift.prompt);
+    const liveActBox = await livePhone.locator('#touchAct').boundingBox();
+    await livePhone.touchscreen.tap(liveActBox.x + liveActBox.width / 2, liveActBox.y + liveActBox.height / 2);
+    const livePhoneRide = await livePhone.evaluate(() => {
+      const o = window.__office;
+      let sawMoving = false;
+      for (let i = 0; i < 48; i++) {
+        o.step(0.25);
+        if (o.getState().lift.phase === 'moving') sawMoving = true;
+        if (o.getState().floor === 1) break;
+      }
+      o.step(0.5);
+      const s = o.getState();
+      return { sawMoving, floor: s.floor, floorName: s.floorName, camY: s.camera.y, floorBadge: document.getElementById('floorBadge').textContent };
+    });
+    check(livePhoneRide.sawMoving && livePhoneRide.floor === 1 && livePhoneRide.floorName === 'Lobby & Reception' && Math.abs(livePhoneRide.camY - 9.08) < 0.25, 'the lift works on the phone with the live feed and arrives in the lobby', JSON.stringify(livePhoneRide));
+    check(livePhoneRide.floorBadge === 'FLOOR 2 · LOBBY & RECEPTION', 'the phone floor badge follows the lift to the lobby', livePhoneRide.floorBadge);
+    check(errorsLivePhone.length === 0, 'live feed phone page has no uncaught errors', errorsLivePhone.join(' | '));
+    await livePhone.close();
+    await livePhoneCtx.close();
 
     console.log(`\nAll ${passed} checks passed.`);
   } catch (err) {

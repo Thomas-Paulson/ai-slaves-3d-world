@@ -243,7 +243,7 @@ function makePlate(spot, root) {
   texture.anisotropy = 4;
   const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.08, 0.2), material);
-  mesh.position.set(spot.x, DESK_TOP + 0.12, spot.deskZ + 0.47);
+  mesh.position.set(spot.x, DESK_TOP + 0.12 + (Number(spot.baseY) || 0), spot.deskZ + 0.47);
   mesh.rotation.x = -0.48;
   mesh.renderOrder = 2;
   root.add(mesh);
@@ -351,23 +351,24 @@ export class PropSystem {
     for (let i = 0; i < count; i++) {
       const spot = this.spots[i];
       const { x, deskZ } = spot;
+      const baseY = Number(spot.baseY) || 0;
       const chairZ = deskZ - SEAT_BACK;
       const monitorX = x + MONITOR_DX;
 
       // Desk visual (static) and collision slab.
-      this.tmp.position.set(x, DESK_TOP - 0.06, deskZ);
+      this.tmp.position.set(x, DESK_TOP - 0.06 + baseY, deskZ);
       this.tmp.rotation.set(0, 0, 0);
       this.tmp.updateMatrix();
       this.deskIM.setMatrixAt(i, this.tmp.matrix);
-      this.tmp.position.set(x + 0.38, DESK_TOP + 0.03, deskZ - 0.27);
+      this.tmp.position.set(x + 0.38, DESK_TOP + 0.03 + baseY, deskZ - 0.27);
       this.tmp.updateMatrix();
       this.kbBaseIM.setMatrixAt(i, this.tmp.matrix);
-      this.tmp.position.set(x + 0.38, DESK_TOP + 0.082, deskZ - 0.27);
+      this.tmp.position.set(x + 0.38, DESK_TOP + 0.082 + baseY, deskZ - 0.27);
       this.tmp.updateMatrix();
       this.kbKeysIM.setMatrixAt(i, this.tmp.matrix);
 
       const slab = new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(0.86, 0.06, 0.42)) });
-      slab.position.set(x, DESK_TOP - 0.06, deskZ);
+      slab.position.set(x, DESK_TOP - 0.06 + baseY, deskZ);
       this.world.addBody(slab);
       this.staticBodies.push(slab);
 
@@ -387,7 +388,7 @@ export class PropSystem {
         type: 'monitor',
         half: [0.43, 0.39, 0.32],
         mass: 8.5,
-        pos: [monitorX, DESK_TOP + 0.39, deskZ + 0.12],
+        pos: [monitorX, DESK_TOP + 0.39 + baseY, deskZ + 0.12],
         linDamp: 0.12,
         angDamp: 0.3
       });
@@ -398,7 +399,7 @@ export class PropSystem {
         type: 'chair',
         half: [0.36, 0.5, 0.36],
         mass: 5,
-        pos: [spot.seatX, 0.5, chairZ],
+        pos: [spot.seatX, 0.5 + baseY, chairZ],
         linDamp: 0.16,
         angDamp: 0.42
       });
@@ -410,7 +411,7 @@ export class PropSystem {
         type: 'mug',
         half: [0.12, 0.12, 0.12],
         mass: 0.38,
-        pos: [x - 0.64, DESK_TOP + 0.12, deskZ + 0.18],
+        pos: [x - 0.64, DESK_TOP + 0.12 + baseY, deskZ + 0.18],
         linDamp: 0.08,
         angDamp: 0.2
       });
@@ -422,7 +423,7 @@ export class PropSystem {
         type: 'paper',
         half: [0.17, 0.35, 0.23],
         mass: 0.42,
-        pos: [x - 0.69, DESK_TOP + 0.35, deskZ - 0.22],
+        pos: [x - 0.69, DESK_TOP + 0.35 + baseY, deskZ - 0.22],
         linDamp: 0.09,
         angDamp: 0.34
       });
