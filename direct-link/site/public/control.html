@@ -220,7 +220,8 @@
           td3.className = 'row';
           const b1 = document.createElement('button'); b1.className = 'small'; b1.textContent = 'Whip'; b1.onclick = () => doAction('whip', c, p, b1);
           const b2 = document.createElement('button'); b2.className = 'small ghost'; b2.textContent = 'Promote'; b2.onclick = () => doAction('promote', c, p, b2);
-          td3.append(b1, b2);
+          const b3 = document.createElement('button'); b3.className = 'small ghost'; b3.textContent = 'Demote'; b3.onclick = () => doAction('demote', c, p, b3);
+          td3.append(b1, b2, b3);
           tr.append(td1, td2, td3);
           tbody.appendChild(tr);
         }
@@ -237,8 +238,9 @@
 
     async function doAction(action, chat, project, btn) {
       if (action === 'promote' && !confirm('Send a real message and continue "' + chat.title + '" on Powerful (DeepSeek V4.1 Flash Fast, max effort)?')) return;
+      if (action === 'demote' && !confirm('Send a real message and move "' + chat.title + '" back to the free model (DeepSeek V4.1 Flash)?')) return;
       btn.disabled = true;
-      const res = await api('/api/action', { method: 'POST', body: { action, chatId: chat.id, projectId: project.projectId || undefined, ...(action === 'promote' ? { preset: 'powerful' } : {}) } });
+      const res = await api('/api/action', { method: 'POST', body: { action, chatId: chat.id, projectId: project.projectId || undefined, ...(action === 'promote' ? { preset: 'powerful' } : action === 'demote' ? { preset: 'free' } : {}) } });
       btn.disabled = false;
       $('resultCard').classList.remove('hidden');
       $('resultBox').textContent = JSON.stringify({ httpStatus: res.status, ...res.data }, null, 2);

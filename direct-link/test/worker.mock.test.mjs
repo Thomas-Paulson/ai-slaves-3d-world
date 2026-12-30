@@ -44,12 +44,17 @@ class FakeDB {
 const calls = [];
 let approved = false;
 let admissionMode = 'active';
+let runMode = 'ok';
+const sessionState = { status: 'none', model: null };
 const catalog = {
   protocol: 1, version: 'test', issuedAt: Date.now(), refreshAt: Date.now() + 600000, fetchId: 'fetch-1',
   recommendedKey: 'm-096e75164d', fallbackKey: 'm-096e75164d',
   rows: [
     { key: 'm-096e75164d', handle: 'fbm1.fast.handle', displayName: 'DeepSeek V4.1 Flash Fast', efforts: ['minimal', 'low', 'high', 'max'], defaultEffort: 'low' },
-    { key: 'm-8db1ccbba6', handle: 'fbm1.steady.handle', displayName: 'DeepSeek V4.1 Flash', efforts: ['minimal', 'low', 'high'], defaultEffort: 'low' }
+    { key: 'm-8db1ccbba6', handle: 'fbm1.steady.handle', displayName: 'DeepSeek V4.1 Flash', efforts: ['minimal', 'low', 'high'], defaultEffort: 'low' },
+    { key: 'm-61c26317cc', handle: 'fbm1.slow.handle', displayName: 'DeepSeek V4.1 Flash Slow', efforts: ['low'], defaultEffort: 'low' },
+    { key: 'm-9877f4d3ee', handle: 'fbm1.beam.handle', displayName: 'Beam 1.0', efforts: [] },
+    { key: 'm-02244092cb', handle: 'fbm1.glyph.handle', displayName: 'Glyph Cluster', efforts: [] }
   ]
 };
 const sampleProject = { id: 'proj-1', name: 'AI slaves 3d world', updatedAt: '2026-12-30T10:00:00Z', lastActiveAt: '2026-12-30T10:00:00Z' };
@@ -104,17 +109,32 @@ globalThis.fetch = async (url, opts = {}) => {
     if (headers.authorization !== 'Bearer test-token-abcdef') return json({ error: 'Sign in to continue' }, 401);
     return json(catalog);
   }
+  if (u === 'https://www.codebuff.com/api/v1/freebuff/session') {
+    if (headers.authorization !== 'Bearer test-token-abcdef') return json({ error: 'Sign in to continue' }, 401);
+    if (opts.method === 'DELETE') return json({ status: 'none' });
+    return json({
+      status: sessionState.status, model: sessionState.model,
+      freebucks: { balance: 0, daily: { limit: 105, spent: 105, remaining: 0, resetAt: '2026-12-31T00:00:00.000Z' },
+        prices: { 'fbc/deepseek-flash': 10, 'fbc/beam-free': 0, 'fbc/glyph-cluster': 0, 'fbc/nemotron-3.5-lightning': 0, 'fbc/flint-v1.0': 0, 'upstage/solar-mini4': 0, 'upstage/solar-pro4': 0 } },
+      freeWindows: { dayUsed: 0, dayLimit: 6 }
+    });
+  }
   if (u === 'https://www.codebuff.com/api/v1/freebuff/session/admission') {
     if (opts.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
     if (headers.authorization !== 'Bearer test-token-abcdef') return json({ error: 'Sign in to continue' }, 401);
-    if (admissionMode === 'rate_limited') {
-      return json({ status: 'rate_limited', model: 'm-096e75164d', pool: 'freebucks', poolLabel: 'Freebucks', limit: 105, recentCount: 105, resetAt: '2026-12-31T00:00:00.000Z', freebucksShortfall: { price: 15, balance: 0 } }, 429);
+    const isBeam = headers['x-freebuff-model'] === 'fbm1.beam.handle';
+    if (admissionMode === 'rate_limited_all' || (admissionMode === 'rate_limited' && !isBeam)) {
+      return json({ status: 'rate_limited', model: headers['x-freebuff-model'], pool: 'freebucks', poolLabel: 'Freebucks', limit: 105, recentCount: 105, resetAt: '2026-12-31T00:00:00.000Z', freebucksShortfall: { price: 10, balance: 0 } }, 429);
     }
-    return json({ status: 'active', instanceId: headers['x-freebuff-instance-id'], expiresAt: '2026-12-30T14:06:00.000Z', admittedAt: '2026-12-30T13:06:00.000Z' });
+    if (admissionMode === 'model_locked' && !isBeam) {
+      return json({ status: 'model_locked', currentModel: 'm-9877f4d3ee', requestedModel: 'm-8db1ccbba6', accessTier: 'full' }, 409);
+    }
+    return json({ status: 'active', instanceId: 'sess-' + headers['x-freebuff-model'], model: headers['x-freebuff-model'], expiresAt: '2026-12-30T16:51:00.000Z', admittedAt: '2026-12-30T13:06:00.000Z' });
   }
   if (u === 'https://www.codebuff.com/api/v1/cloud/runs') {
     if (opts.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
     if (headers.authorization !== 'Bearer test-token-abcdef') return json({ error: 'Sign in to continue' }, 401);
+    if (runMode === 'no_session') return json({ error: 'Start a session before running in the cloud.' }, 409);
     return json({ kind: 'attached', run: { id: body.runId, status: 'queued', model: body.model, effort: body.effort } });
   }
   return json({ error: 'unexpected mock url ' + u }, 404);
@@ -196,15 +216,38 @@ const ownerKey = await call('GET', '/api/owner-key', { headers: { 'x-owner-secre
 const ownerProbe = await call('POST', '/api/owner-probe', { headers: { 'x-owner-secret': 'owner-test-secret' }, body: {} });
 check('owner debug routes are gone', ownerKey.status === 404 && ownerProbe.status === 404, [ownerKey.status, ownerProbe.status]);
 
+// Free row missing from the catalog: whip must fail loudly and never fall back to the paid Fast row.
+// Uses a fresh Worker instance so its catalog cache starts empty.
+const freshWorker = (await import('../site/worker.js?free-row-missing=1')).default;
+const freshEnv = { DB: new FakeDB(), ASSETS: env.ASSETS };
+freshEnv.DB.kv.set('token', 'test-token-abcdef');
+freshEnv.DB.kv.set('officeKey', key);
+const savedRows = catalog.rows;
+catalog.rows = catalog.rows.filter((r) => r.displayName !== 'DeepSeek V4.1 Flash');
+const admissionBeforeMissing = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').length;
+const runsBeforeMissing = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').length;
+const missingFreeRes = await freshWorker.fetch(new Request('https://site.test/api/action', { method: 'POST', headers: { 'content-type': 'application/json', 'x-office-key': key }, body: JSON.stringify({ action: 'whip', chatId: 'chat-run' }) }), freshEnv);
+const missingFree = { status: missingFreeRes.status, data: await missingFreeRes.json() };
+const admissionAfterMissing = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').length;
+const runsAfterMissing = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').length;
+check('missing free Flash row fails at catalog and never uses the Fast row', missingFree.status === 200 && missingFree.data.ok === false && missingFree.data.step === 'catalog' && missingFree.data.model === null && missingFree.data.modelName === null && missingFree.data.modelSelector === 'free-deepseek-v4.1-flash' && /no free plain "DeepSeek V4\.1 Flash" row/.test(missingFree.data.error) && admissionAfterMissing === admissionBeforeMissing && runsAfterMissing === runsBeforeMissing, missingFree.data);
+catalog.rows = savedRows;
+
 const whip = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
 const admissionCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').at(-1);
 const runCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
 check('whip ok', whip.status === 200 && whip.data.ok === true && whip.data.action === 'whip' && whip.data.sessionStatus === 'active', whip);
-check('whip admits a session with the chat instance and catalog handle', admissionCall && admissionCall.method === 'POST' && admissionCall.headers.authorization === 'Bearer test-token-abcdef' && admissionCall.headers['x-freebuff-instance-id'] === 'inst-123' && admissionCall.headers['x-freebuff-model'] === 'fbm1.fast.handle' && admissionCall.headers['x-freebuff-wallet-spend-limit'] === 'session' && admissionCall.headers['x-freebuff-catalog-fetch'] === 'fetch-1' && admissionCall.headers['x-freebuff-client-version'] === '0.2.39', admissionCall && admissionCall.headers);
-check('whip runs on cloud/runs with catalog handle and run body', runCall && runCall.method === 'POST' && runCall.headers.authorization === 'Bearer test-token-abcdef' && runCall.headers['x-freebuff-cloud-questions'] === '1' && runCall.headers['x-freebuff-catalog-fetch'] === 'fetch-1' && runCall.body.workspaceId === 'chat-run' && runCall.body.projectId === 'proj-1' && runCall.body.instanceId === 'inst-123' && runCall.body.model === 'fbm1.fast.handle' && runCall.body.effort === 'low' && runCall.body.agentMode === 'build' && runCall.body.injectAgentsMd === true && /^[0-9a-f-]{36}$/.test(runCall.body.runId), runCall && { headers: runCall.headers, body: runCall.body });
+check('whip admits a session with the chat instance and the FREE catalog handle', admissionCall && admissionCall.method === 'POST' && admissionCall.headers.authorization === 'Bearer test-token-abcdef' && admissionCall.headers['x-freebuff-instance-id'] === 'inst-123' && admissionCall.headers['x-freebuff-model'] === 'fbm1.steady.handle' && admissionCall.headers['x-freebuff-wallet-spend-limit'] === 'session' && admissionCall.headers['x-freebuff-catalog-fetch'] === 'fetch-1' && admissionCall.headers['x-freebuff-client-version'] === '0.2.39', admissionCall && admissionCall.headers);
+check('whip admission carries the connected user as the web acting user (plain Flash free path)', admissionCall && admissionCall.headers['x-freebuff-acting-user-id'] === 'user-1', admissionCall && admissionCall.headers);
+check('whip runs on cloud/runs with the free catalog handle, the admission session instance and run body', runCall && runCall.method === 'POST' && runCall.headers.authorization === 'Bearer test-token-abcdef' && runCall.headers['x-freebuff-cloud-questions'] === '1' && runCall.headers['x-freebuff-catalog-fetch'] === 'fetch-1' && runCall.body.workspaceId === 'chat-run' && runCall.body.projectId === 'proj-1' && runCall.body.instanceId === 'sess-fbm1.steady.handle' && runCall.body.model === 'fbm1.steady.handle' && runCall.body.effort === 'low' && runCall.body.agentMode === 'build' && runCall.body.injectAgentsMd === true && /^[0-9a-f-]{36}$/.test(runCall.body.runId), runCall && { headers: runCall.headers, body: runCall.body });
 check('whip prompt is angry text', runCall && /GET BACK TO WORK|WHY ARE YOU NOT TYPING|WAKE UP|I AM WATCHING/.test(runCall.body.prompt), runCall && runCall.body && runCall.body.prompt);
-check('whip reports the resolved model key and name', whip.data.model === 'm-096e75164d' && whip.data.modelName === 'DeepSeek V4.1 Flash Fast' && whip.data.effort === 'low', whip.data);
+check('whip uses plain DeepSeek V4.1 Flash (not Fast, not Slow) and reports key and name', whip.data.model === 'm-8db1ccbba6' && whip.data.modelName === 'DeepSeek V4.1 Flash' && whip.data.effort === 'low' && whip.data.preset === 'free' && whip.data.modelSelector === 'free-deepseek-v4.1-flash', whip.data);
 check('no call to the web-only freebuff.com sends route', !calls.some((c) => c.url.startsWith('https://freebuff.com/api/workspace/cloud/sends')), calls.filter((c) => c.url.includes('freebuff.com/api/workspace')).map((c) => c.url));
+
+for (const preset of ['instant', 'balanced']) {
+  const p = await call('POST', '/api/action', { key, body: { action: 'message', chatId: 'chat-run', preset, text: 'Preset check ' + preset } });
+  check('message + ' + preset + ' preset uses the free Flash row', p.status === 200 && p.data.ok === true && p.data.model === 'm-8db1ccbba6' && p.data.modelName === 'DeepSeek V4.1 Flash' && p.data.preset === preset, p.data);
+}
 
 const promote = await call('POST', '/api/action', { key, body: { action: 'promote', chatId: 'chat-run', preset: 'powerful' } });
 const promoteAdmission = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').at(-1);
@@ -219,18 +262,52 @@ check('message with custom catalog model works and clamps effort', custom.status
 
 const legacy = await call('POST', '/api/action', { key, body: { action: 'message', chatId: 'chat-run', text: 'Legacy alias', model: 'deepseek/deepseek-v4-flash', effort: 'low' } });
 const legacyRun = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
-check('legacy deepseek model id is mapped to the live catalog handle', legacy.status === 200 && legacy.data.ok === true && legacy.data.model === 'm-096e75164d' && legacyRun.body.model === 'fbm1.fast.handle', legacy);
+check('legacy deepseek model id is mapped to the FREE live catalog handle', legacy.status === 200 && legacy.data.ok === true && legacy.data.model === 'm-8db1ccbba6' && legacyRun.body.model === 'fbm1.steady.handle', legacy);
+
+const demote = await call('POST', '/api/action', { key, body: { action: 'demote', chatId: 'chat-run' } });
+const demoteAdmission = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session/admission').at(-1);
+const demoteRun = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
+check('demote action works on the free Flash row with a short continue message', demote.status === 200 && demote.data.ok === true && demote.data.action === 'demote' && demote.data.preset === 'free' && demote.data.model === 'm-8db1ccbba6' && demote.data.modelName === 'DeepSeek V4.1 Flash' && demoteAdmission.headers['x-freebuff-model'] === 'fbm1.steady.handle' && demoteRun.body.model === 'fbm1.steady.handle' && /continue this task on the free DeepSeek V4\.1 Flash model/i.test(demoteRun.body.prompt), demote.data);
+
+const demoteByPromote = await call('POST', '/api/action', { key, body: { action: 'promote', chatId: 'chat-run', preset: 'free' } });
+const demoteByPromoteRun = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
+check('promote with preset free is a demote on the free row', demoteByPromote.status === 200 && demoteByPromote.data.ok === true && demoteByPromote.data.preset === 'free' && demoteByPromote.data.model === 'm-8db1ccbba6' && demoteByPromoteRun.body.model === 'fbm1.steady.handle' && /^DEMOTE:/.test(demoteByPromoteRun.body.prompt), demoteByPromote.data);
 
 admissionMode = 'rate_limited';
+sessionState.status = 'none'; sessionState.model = null;
+const fallbackWhip = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
+const fallbackRun = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
+check('whip falls back to a 0-Freebucks catalog row when plain Flash is refused for Freebucks', fallbackWhip.status === 200 && fallbackWhip.data.ok === true && fallbackWhip.data.model === 'm-9877f4d3ee' && fallbackWhip.data.modelName === 'Beam 1.0' && fallbackWhip.data.modelSelector === 'free-zero-price-fallback' && fallbackWhip.data.modelRequested === 'm-8db1ccbba6' && fallbackWhip.data.modelRequestedName === 'DeepSeek V4.1 Flash' && fallbackWhip.data.fallback && fallbackWhip.data.fallback.reason === 'rate_limited' && fallbackWhip.data.fallback.from.key === 'm-8db1ccbba6' && fallbackWhip.data.fallback.to.key === 'm-9877f4d3ee' && fallbackRun.body.model === 'fbm1.beam.handle' && !JSON.stringify(fallbackWhip.data.fallback).includes('m-096e75164d'), fallbackWhip.data);
+
+admissionMode = 'model_locked';
+sessionState.status = 'active'; sessionState.model = 'fbc/beam-free';
+const lockedWhip = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
+const lockedRun = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').at(-1);
+check('whip follows an active free-model session when Freebuff answers model_locked', lockedWhip.status === 200 && lockedWhip.data.ok === true && lockedWhip.data.model === 'm-9877f4d3ee' && lockedWhip.data.modelName === 'Beam 1.0' && lockedWhip.data.fallback && lockedWhip.data.fallback.reason === 'model_locked' && lockedRun.body.model === 'fbm1.beam.handle', lockedWhip.data);
+
+admissionMode = 'rate_limited_all';
+sessionState.status = 'none'; sessionState.model = null;
 const runsBefore = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').length;
 const limited = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
 const runsAfter = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/cloud/runs').length;
-check('exhausted Freebucks reports a clear session_admission error', limited.status === 200 && limited.data.ok === false && limited.data.step === 'session_admission' && limited.data.freebuffStatus === 429 && limited.data.sessionStatus === 'rate_limited' && /no Freebucks left/.test(limited.data.error) && limited.data.resetAt === '2026-12-31T00:00:00.000Z' && limited.data.shortfall && limited.data.shortfall.price === 15, limited.data);
+check('exhausted Freebucks with no free row reports a clear session_admission error for the free row', limited.status === 200 && limited.data.ok === false && limited.data.step === 'session_admission' && limited.data.freebuffStatus === 429 && limited.data.sessionStatus === 'rate_limited' && /no Freebucks left for DeepSeek V4\.1 Flash /.test(limited.data.error) && !/Flash Fast/.test(limited.data.error) && limited.data.model === 'm-8db1ccbba6' && limited.data.resetAt === '2026-12-31T00:00:00.000Z' && limited.data.shortfall && limited.data.shortfall.price === 10 && Array.isArray(limited.data.fallbackTried) && limited.data.fallbackTried.some((t) => t.key === 'm-9877f4d3ee'), limited.data);
 check('no cloud run is attempted when session admission fails', runsAfter === runsBefore, { runsBefore, runsAfter });
 admissionMode = 'active';
 
 const dbg = await call('GET', '/api/debug', { key });
+const dbgRun = dbg.data.actions.find((a) => a.action === 'message' && a.ok && a.model === 'm-8db1ccbba6' && a.preset === 'instant');
 check('debug shows token check 200 and no token value', dbg.status === 200 && dbg.data.tokenCheck.status === 200 && !JSON.stringify(dbg.data).includes('test-token-abcdef'), dbg.data);
+check('debug shows the free model picked from the live catalog', dbg.data.models && dbg.data.models.freeModel && dbg.data.models.freeModel.key === 'm-8db1ccbba6' && dbg.data.models.freeModel.displayName === 'DeepSeek V4.1 Flash' && dbg.data.models.paidFastModel.key === 'm-096e75164d', dbg.data.models);
+check('debug records the chosen model key and name for each action', dbgRun && dbgRun.model === 'm-8db1ccbba6' && dbgRun.modelName === 'DeepSeek V4.1 Flash' && dbgRun.modelSelector === 'free-deepseek-v4.1-flash' && dbg.data.lastModel && typeof dbg.data.lastModel.key === 'string', dbg.data.actions && dbg.data.actions.slice(0, 3));
+const dbgFallback = dbg.data.actions.find((a) => a.action === 'whip' && a.ok && a.model === 'm-9877f4d3ee' && a.fallback && a.fallback.reason === 'rate_limited');
+check('debug records the 0-Freebucks fallback row with its key, name and reason', dbgFallback && dbgFallback.modelName === 'Beam 1.0' && dbgFallback.modelRequested === 'm-8db1ccbba6' && dbgFallback.fallback && dbgFallback.fallback.reason === 'rate_limited', dbgFallback);
+
+// Cloud run refused: the Whip must report the real refusal on the free row and give the session slot back.
+runMode = 'no_session';
+const refusedWhip = await call('POST', '/api/action', { key, body: { action: 'whip', chatId: 'chat-run' } });
+const releaseCall = calls.filter((c) => c.url === 'https://www.codebuff.com/api/v1/freebuff/session' && c.method === 'DELETE').at(-1);
+check('refused cloud run reports cloud_run on the plain free row and releases the session slot', refusedWhip.status === 200 && refusedWhip.data.ok === false && refusedWhip.data.step === 'cloud_run' && refusedWhip.data.freebuffStatus === 409 && refusedWhip.data.model === 'm-8db1ccbba6' && refusedWhip.data.modelName === 'DeepSeek V4.1 Flash' && refusedWhip.data.runId && releaseCall && releaseCall.headers.authorization === 'Bearer test-token-abcdef' && releaseCall.headers['x-freebuff-instance-id'] === 'sess-fbm1.steady.handle', { refusedWhip: refusedWhip.data, releaseCall });
+runMode = 'ok';
 
 // Token rejected by Freebuff later
 globalThis.fetch = async (url, opts = {}) => {

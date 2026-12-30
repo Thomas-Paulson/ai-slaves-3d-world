@@ -53,7 +53,7 @@ let s = fs.readFileSync(p, 'utf8');
 s = s.replaceAll('"/node_modules/', '"/vendor/');
 s = s.replace(
   'In the demo office, notes are not sent anywhere. Start the bridge and the userscript to send real notes.',
-  'The Direct Link office sends notes, whips and promotions to Freebuff. In the demo office, notes are not sent anywhere.'
+  'The Direct Link office sends notes, whips, promotions and demotions to Freebuff. In the demo office, notes are not sent anywhere.'
 );
 fs.writeFileSync(p, s);
 NODE
