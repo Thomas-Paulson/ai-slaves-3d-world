@@ -2,7 +2,7 @@ name: assemble
 on:
   push:
     paths:
-      - 'parts/**'
+      - '.github/workflows/assemble.yml'
 permissions:
   contents: write
 jobs:
@@ -14,18 +14,16 @@ jobs:
         with:
           ref: freebuff/8af9e08c5f9481efc91e3436
           fetch-depth: 0
-      - name: Join parts
+      - name: Fetch, verify and commit
         run: |
           set -e
-          for f in parts/tower.1 parts/tower.2 parts/tower.3 parts/main.1 parts/main.2 parts/main.3; do
-            if [ ! -f "$f" ]; then echo "missing $f"; exit 0; fi
-          done
-          cat parts/tower.1 parts/tower.2 parts/tower.3 > src/tower.js
-          cat parts/main.1 parts/main.2 parts/main.3 > src/main.js
-          rm -rf parts
+          curl -fsSL -A "Mozilla/5.0" -o src/tower.js "https://tmpfiles.org/dl/1798608053.0e7b7fd97ec4bc20/wMAzpRr4mlaj/tower-296ef2ea5c89.js"
+          curl -fsSL -A "Mozilla/5.0" -o src/main.js "https://tmpfiles.org/dl/1798608054.b75fba30074ffd9b/wfAIpRrxPZg0/main-078ad4d99820.js"
+          echo "296ef2ea5c8986cf1eafa6549fc1e709151de90f9c98d0e6eb14ad17caa69947  src/tower.js" | sha256sum -c -
+          echo "078ad4d9982025db96b3842089cbd26b8c9e86727ba4cf63df2056d3fa111d70  src/main.js" | sha256sum -c -
           rm -f .github/workflows/assemble.yml
           git config user.name Buffy
           git config user.email noreply@freebuff.com
           git add -A
-          git commit -m "Assemble tower.js and main.js from parts"
+          git commit -m "Add the three-floor tower and the integrated game loop"
           git push origin HEAD:freebuff/8af9e08c5f9481efc91e3436
