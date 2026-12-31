@@ -1,0 +1,32 @@
+name: Apply staged build-mode save bundle
+on:
+  push:
+    branches:
+      - freebuff/8af9e08c5f9481efc91e3436
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply staged build-mode save bundle'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Rebuild and apply patch
+        run: |
+          set -euo pipefail
+          cat .upload-tmp/part.* > /tmp/patch.b64
+          echo "5bd657810a94b68e7d6b15fca2e75ccf0f48996f4054f22f370912cccfa2ae95  /tmp/patch.b64" | sha256sum -c -
+          base64 -d /tmp/patch.b64 > /tmp/patch.gz
+          echo "f867cb53885c029201e6d794311c689be930c63ca34af7062571e1fff63b0a2e  /tmp/patch.gz" | sha256sum -c -
+          gunzip -c /tmp/patch.gz > /tmp/patch.diff
+          echo "1330718556755528e6542f637c3bf0e329a39cad37813e4f9f9dc3ee32c87c07  /tmp/patch.diff" | sha256sum -c -
+          git apply /tmp/patch.diff
+          sha256sum -c .upload-tmp/SHA256SUMS
+          rm -rf .upload-tmp .github/workflows/live-feed-upload.yml
+          git config user.name Buffy
+          git config user.email buffy@freebuff.local
+          git add -A
+          git commit -m "Save build mode and make it work on every floor"
+          git push origin HEAD:refs/heads/freebuff/8af9e08c5f9481efc91e3436
