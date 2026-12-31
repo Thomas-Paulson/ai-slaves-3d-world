@@ -1,0 +1,32 @@
+name: Apply staged build-mode bundle
+on:
+  push:
+    branches:
+      - freebuff/8af9e08c5f9481efc91e3436
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply staged build-mode bundle'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Rebuild and apply patch
+        run: |
+          set -euo pipefail
+          cat .upload-tmp/part.* > /tmp/patch.b64
+          echo "a475c01e20427c9daa9f5ec3f9154289176f762b1aca3bd99e6d1b3365ae2fc8  /tmp/patch.b64" | sha256sum -c -
+          base64 -d /tmp/patch.b64 > /tmp/patch.gz
+          echo "a559c3e281a963fde7a6a79703927b33ae2dfbf43c2de36ba5702064c93e79d0  /tmp/patch.gz" | sha256sum -c -
+          gunzip -c /tmp/patch.gz > /tmp/patch.diff
+          echo "b2d5087a80f019f198d81c15b4da095c6a659a5022184092a19e38e344cc9fb3  /tmp/patch.diff" | sha256sum -c -
+          git apply /tmp/patch.diff
+          sha256sum -c .upload-tmp/SHA256SUMS
+          rm -rf .upload-tmp .github/workflows/live-feed-upload.yml
+          git config user.name Buffy
+          git config user.email buffy@freebuff.local
+          git add -A
+          git commit -m "Add build mode: tray, placing, moving, turning, binning and agent workers"
+          git push origin HEAD:refs/heads/freebuff/8af9e08c5f9481efc91e3436
