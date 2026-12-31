@@ -1,0 +1,32 @@
+name: Apply staged talk bundle
+on:
+  push:
+    branches:
+      - freebuff/8af9e08c5f9481efc91e3436
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply staged talk bundle'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Rebuild and apply patch
+        run: |
+          set -euo pipefail
+          cat .upload-tmp/part.* > /tmp/patch.b64
+          echo "25c60428f0b1d52b007ca73dbde178e2c182f308a5a482589f9e235639607be4  /tmp/patch.b64" | sha256sum -c -
+          base64 -d /tmp/patch.b64 > /tmp/patch.xz
+          echo "12cce95adfcee08cccedf0a3b2e7b0869c17c0488ea4fbed76347163bcc2629a  /tmp/patch.xz" | sha256sum -c -
+          xz -dc /tmp/patch.xz > /tmp/patch.diff
+          echo "f7dbc91953bc7cce052b995b73cace07638da7b0349fbe04797b9834a63ed1ac  /tmp/patch.diff" | sha256sum -c -
+          git apply /tmp/patch.diff
+          sha256sum -c .upload-tmp/SHA256SUMS
+          rm -rf .upload-tmp .github/workflows/live-feed-upload.yml
+          git config user.name Buffy
+          git config user.email buffy@freebuff.local
+          git add -A
+          git commit -m "Add Talk: type a free message to a worker through the Freebuff action route"
+          git push origin HEAD:refs/heads/freebuff/8af9e08c5f9481efc91e3436
