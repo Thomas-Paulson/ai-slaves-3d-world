@@ -13,7 +13,7 @@ import { EggSystem } from './eggs.js';
 import { PhoneSystem } from './phones.js';
 import { ChatterPack } from './chatter.js';
 import { reportsForChat, formatReportDate, drawReportPicture, reportStatusClass } from './reports.js';
-import { BuildMode, BUILD_ITEMS } from './build.js';
+import { BuildMode, BUILD_ITEMS, BUILD_STORAGE_KEY } from './build.js';
 
 const $ = (id) => document.getElementById(id);
 const dom = {
@@ -31,7 +31,7 @@ const dom = {
   reportSummary: $('reportSummary'), reportPrev: $('reportPrev'), reportNext: $('reportNext'),
   lookCard: $('lookCard'), lookClose: $('lookClose'), lookCover: $('lookCover'), lookName: $('lookName'),
   lookPrice: $('lookPrice'), lookTagline: $('lookTagline'), lookPutBack: $('lookPutBack'), lookFeedback: $('lookFeedback'),
-  touchBuild: $('touchBuild'), buildTray: $('buildTray'), buildTitle: $('buildTitle'), buildClose: $('buildClose'),
+  touchBuild: $('touchBuild'), buildTray: $('buildTray'), buildTitle: $('buildTitle'), buildClose: $('buildClose'), buildReset: $('buildReset'),
   buildItems: $('buildItems'), buildSelection: $('buildSelection'), buildSelName: $('buildSelName'), buildSelHint: $('buildSelHint'),
   buildMove: $('buildMove'), buildTurnL: $('buildTurnL'), buildTurnR: $('buildTurnR'), buildBin: $('buildBin'),
   buildAgentRow: $('buildAgentRow'), buildAgentName: $('buildAgentName'), buildRename: $('buildRename'), buildTalk: $('buildTalk'),
@@ -2407,6 +2407,10 @@ window.__office = {
     talk() { return state.build ? state.build.talkSelected() : false; },
     tapAt(x, y) { return state.build ? state.build.tap(x, y) : null; },
     projectFloor(x, z) { return state.build ? state.build.projectFloor(x, z) : null; },
+    saved() { return state.build ? state.build.saved() : null; },
+    storageKey() { return BUILD_STORAGE_KEY; },
+    reset() { return state.build ? state.build.reset() : null; },
+    resetAsk() { return state.build ? state.build.requestReset() : false; },
     findWorker(id) { const w = findWorker(id); return w && w.spot && w.spot.buildAgent ? w.id : null; }
   },
   getBridgeUrl() {
@@ -2428,7 +2432,7 @@ function boot() {
     physics,
     sfx,
     dom: {
-      tray: dom.buildTray, title: dom.buildTitle, close: dom.buildClose, items: dom.buildItems,
+      tray: dom.buildTray, title: dom.buildTitle, close: dom.buildClose, reset: dom.buildReset, items: dom.buildItems,
       selection: dom.buildSelection, selName: dom.buildSelName, selHint: dom.buildSelHint,
       move: dom.buildMove, turnL: dom.buildTurnL, turnR: dom.buildTurnR, bin: dom.buildBin,
       agentRow: dom.buildAgentRow, agentName: dom.buildAgentName, rename: dom.buildRename, talk: dom.buildTalk,
@@ -2446,9 +2450,16 @@ function boot() {
     onDeselect: () => {
       // Keep the meeting target as it is when nothing is selected.
     },
-    onPlace: () => { hidePrompt(); }
+    onPlace: () => { hidePrompt(); },
+    onReset: () => {
+      state.meetingTargetId = '';
+      state.meetingScreenSig = '';
+      hidePrompt();
+    }
   });
   state.build.onCloseRequest = () => closeBuildMode();
+  // Put back the things and agents saved in the browser from the last visit.
+  state.build.load();
   state.tower.onFloorChange = (level, opts) => applyFloorChange(level, opts);
   updateBadge();
   updateFloorBadge();
