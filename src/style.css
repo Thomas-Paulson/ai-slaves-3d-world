@@ -663,6 +663,45 @@ kbd {
 .note-feedback { font-size: 12px; font-weight: 800; color: #0e7a4a; flex: 1 1 160px; }
 .note-feedback.bad { color: #a9283b; }
 .panel-tip { margin-top: 11px; font-size: 11px; font-weight: 700; line-height: 1.35; color: #6b6482; border-top: 2px dashed #d6cbb0; padding-top: 9px; }
+/* Talk to a worker: free text sent through the Freebuff action route. */
+.talk-box { margin-top: 12px; border-top: 2px dashed #d6cbb0; padding-top: 2px; }
+#talkInput {
+  width: 100%;
+  margin-top: 6px;
+  resize: vertical;
+  min-height: 72px;
+  background: #fff;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  padding: 9px 11px;
+  font-family: var(--font);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  user-select: text;
+  -webkit-user-select: text;
+}
+#talkInput:focus { outline: 3px solid var(--orange); outline-offset: 1px; }
+.talk-actions { margin-top: 8px; }
+#talkSendBtn { min-height: 46px; padding: 9px 24px 8px; font-size: 14px; }
+.talk-box .panel-tip { margin-top: 9px; }
+.talk-thread {
+  margin-top: 8px;
+  background: #eef8e8;
+  border: 2px solid var(--ink);
+  border-radius: 12px;
+  padding: 8px 11px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.talk-line { white-space: pre-wrap; word-break: break-word; }
+.talk-who { font-size: 10px; font-weight: 900; letter-spacing: 0.6px; text-transform: uppercase; color: #6b6482; margin-right: 6px; }
+@media (max-width: 760px) {
+  #talkInput { font-size: 16px; min-height: 88px; }
+  #talkSendBtn { flex: 1 1 100%; min-height: 52px; font-size: 16px; padding: 10px 24px 9px; }
+}
 
 /* Game box look card: a close-up of a box from the ground-floor shop. */
 .look-card { width: min(420px, calc(100vw - 28px)); text-align: center; }

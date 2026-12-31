@@ -6,6 +6,29 @@ export const FORCE_DEMO = params.get('demo') === '1';
 export const LIVE_FEED_PATH = 'live/freebuff.json';
 export const LIVE_FEED_REFRESH_MS = 30000;
 
+// Direct Link: a Freebuff Site that reads and sends through Freebuff's own API.
+// On a Freebuff Site (.freebuff.site) the game is served by the same Worker, so it uses the
+// same-origin /api/office and /api/action with the office key saved by the /control page.
+// On GitHub Pages, turn it on once with ?direct=https://your-site.freebuff.site&directkey=OFFICE_KEY
+// The game remembers both values in localStorage. ?demo=1 still forces the demo office.
+function readDirectConfig() {
+  let url = params.get('direct') || window.BUFFY_DIRECT_URL || '';
+  let key = params.get('directkey') || window.BUFFY_DIRECT_KEY || '';
+  const sameOriginHost = /(^|\.)freebuff\.site$/i.test(location.hostname);
+  try {
+    if (params.get('direct')) localStorage.setItem('directOfficeUrl', params.get('direct'));
+    else if (!url) url = localStorage.getItem('directOfficeUrl') || '';
+    if (params.get('directkey')) localStorage.setItem('directOfficeKey', params.get('directkey'));
+    else if (!key) key = localStorage.getItem('directOfficeKey') || '';
+  } catch { /* localStorage can be blocked */ }
+  if (!url && sameOriginHost) url = location.origin;
+  return { url: String(url || '').replace(/\/+$/, ''), key: String(key || '') };
+}
+const directConfig = readDirectConfig();
+export const DIRECT_URL = directConfig.url;
+export const DIRECT_KEY = directConfig.key;
+export const DIRECT_MODE = Boolean(DIRECT_URL);
+
 function chat(id, title, status, lastMessage) {
   return { id, title, status, lastMessage, url: '', active: false };
 }
@@ -109,8 +132,61 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 1800) {
   }
 }
 
+async function directRequest(path, options = {}, timeoutMs = 12000) {
+  const headers = { ...(options.headers || {}) };
+  if (DIRECT_KEY) headers['x-office-key'] = DIRECT_KEY;
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  return fetchWithTimeout(`${DIRECT_URL}${path}`, { ...options, headers }, timeoutMs);
+}
+
+/** Read the live office from the Direct Link site. Never throws. */
+async function fetchDirectOffice() {
+  if (FORCE_DEMO) return { ok: false, projects: [], updatedAt: 0, error: 'Demo mode is on.' };
+  try {
+    const res = await directRequest('/api/office', {}, 12000);
+    const data = await res.json().catch(() => ({}));
+    if (data && data.needsLogin) return { ok: false, projects: [], updatedAt: 0, error: data.error || 'Direct Link needs a Freebuff sign-in.' };
+    if (data && data.reachable === false) return { ok: false, projects: [], updatedAt: 0, error: data.error || 'Direct Link could not read Freebuff.' };
+    if (data && data.error === 'unauthorized') return { ok: false, projects: [], updatedAt: 0, error: 'Office key missing or wrong. Open /control on this site, connect Freebuff, then open the game again.' };
+    if (!res.ok && !Array.isArray(data.projects)) throw new Error(data.message || data.error || `Direct Link answered ${res.status}`);
+    const projects = normalizeProjects((Array.isArray(data.projects) ? data.projects : []).map((p) => ({
+      ...p,
+      site: (p && p.site) || 'freebuff',
+      siteLabel: (p && p.siteLabel) || 'Freebuff'
+    })));
+    if (!projects.length) return { ok: false, projects: [], updatedAt: 0, error: 'Direct Link has no chats.' };
+    const parsed = Date.parse(data.updatedAt || '');
+    return { ok: true, source: 'freebuff', label: 'Freebuff', projects, updatedAt: Number.isFinite(parsed) ? parsed : Date.now(), error: '' };
+  } catch (err) {
+    return { ok: false, projects: [], updatedAt: 0, error: err && err.message ? err.message : 'Direct Link is unreachable.' };
+  }
+}
+
+/** Send a real action (whip, promote or message) to a Freebuff chat through Direct Link. Never throws. */
+export async function sendAction({ action, chatId, text, preset, model, effort } = {}) {
+  if (FORCE_DEMO) return { ok: false, error: 'Demo mode is on.' };
+  if (!DIRECT_MODE) return { ok: false, error: 'The Freebuff link is not set up.' };
+  try {
+    const body = { action, chatId };
+    if (text) body.text = text;
+    if (preset) body.preset = preset;
+    if (model) body.model = model;
+    if (effort) body.effort = effort;
+    const res = await directRequest('/api/action', { method: 'POST', body: JSON.stringify(body) }, 25000);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      const reason = data.message || data.error || `Freebuff link answered ${res.status}.`;
+      return { ok: false, error: reason, result: data };
+    }
+    return { ok: true, result: data };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'The Freebuff link is unreachable.' };
+  }
+}
+
 /** Read the live Freebuff chat feed from this site. Never throws. */
 export async function fetchLiveFeed() {
+  if (DIRECT_MODE) return fetchDirectOffice();
   if (FORCE_DEMO) return { ok: false, projects: [], updatedAt: 0, error: 'Demo mode is on.' };
   try {
     // A time stamp also gets past caches that hold on to the file for a few minutes.
