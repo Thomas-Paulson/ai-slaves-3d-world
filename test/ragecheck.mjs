@@ -1490,6 +1490,242 @@ async function main() {
     await livePhone.close();
     await livePhoneCtx.close();
 
+    // ---------- 10. Build mode: tray, placing, selecting, moving, turning, binning and agent workers ----------
+    console.log('\n[10] Build mode: tray, placing, moving, turning, binning and agent workers');
+    const buildCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await buildCtx.route('**/live/freebuff.json*', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ updatedAt: new Date().toISOString(), source: 'freebuff', projects: [] })
+    }));
+    const errorsBuild = [];
+    const bp = await openGame(buildCtx, pageUrl, errorsBuild);
+    await waitFor(() => bp.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo mode for build tests', 8000);
+    const hintBuild = ((await bp.locator('#hintStrip').textContent()) || '').replace(/\s+/g, ' ').trim();
+    check(/\bB\b/.test(hintBuild) && /build/i.test(hintBuild), 'the hint strip mentions B for build mode', hintBuild);
+    const overlayBuild = ((await bp.locator('#controlsList').textContent()) || '').replace(/\s+/g, ' ').trim();
+    check(/BBuild mode/.test(overlayBuild) && /Q ETurn the selected thing in build mode/.test(overlayBuild), 'the start overlay explains build mode and Q / E turning', overlayBuild);
+    await bp.evaluate(() => { const o = window.__office; o.debugFallback(); o.debugTeleport(0, 22, 0, 0); o.step(0.1); });
+    const buildBefore = await bp.evaluate(() => { const s = window.__office.getState(); return { workers: s.workers, floors: s.workerFloors.join(','), count: window.__office.build.items().length }; });
+    const catalog = await bp.evaluate(() => window.__office.build.catalog());
+    check(catalog.map((c) => c.kind).join(',') === 'chair,desk,plant,box,pc,couch,agent' && catalog.map((c) => c.label).join('|') === 'Chair|Desk|Plant|Box|PC Tower|Couch|Agent Worker', 'the build catalog lists chairs, desks, plants, boxes, PC towers, the couch and agent workers', JSON.stringify(catalog));
+
+    await bp.keyboard.press('b');
+    const openedB = await bp.evaluate(() => { const o = window.__office; return { open: o.build.isOpen(), playing: o.getState().playing, body: document.body.classList.contains('build-open'), overlayHidden: document.getElementById('overlay').classList.contains('hidden'), trayHidden: document.getElementById('buildTray').classList.contains('hidden'), pitch: o.getState().player.pitch, trayButtons: [...document.querySelectorAll('.build-item')].map((b) => b.textContent.trim()), icons: [...document.querySelectorAll('.build-item canvas')].length }; });
+    check(openedB.open && !openedB.playing && openedB.body && openedB.overlayHidden && !openedB.trayHidden, 'pressing B opens the build tray and pauses walking', JSON.stringify(openedB));
+    check(openedB.trayButtons.join('|') === 'Chair|Desk|Plant|Box|PC Tower|Couch|Agent Worker' && openedB.icons === 7, 'the tray shows all seven things with drawn icons', JSON.stringify(openedB.trayButtons));
+    check(openedB.pitch < -0.4, 'opening build mode tilts the camera down so the floor is in view', String(openedB.pitch));
+    await bp.keyboard.press('b');
+    const closedB = await bp.evaluate(() => { const o = window.__office; return { open: o.build.isOpen(), playing: o.getState().playing, trayHidden: document.getElementById('buildTray').classList.contains('hidden'), pitch: o.getState().player.pitch, body: document.body.classList.contains('build-open') }; });
+    check(!closedB.open && closedB.playing && closedB.trayHidden && !closedB.body && Math.abs(closedB.pitch) < 0.02, 'pressing B again closes the tray and resumes walking', JSON.stringify(closedB));
+    await bp.keyboard.press('b');
+
+    const spots = { chair: [-7, 16], desk: [-4.5, 16], plant: [-2, 16], box: [0.5, 16], pc: [3, 16], couch: [5.5, 16], agent: [-3, 18] };
+    let placedCount = 0;
+    for (const def of catalog) {
+      const [sx, sz] = spots[def.kind];
+      if (!(await bp.evaluate(() => window.__office.build.isOpen()))) await bp.keyboard.press('b');
+      await bp.click(`.build-item[data-kind="${def.kind}"]`);
+      const bdPicked = await bp.evaluate(() => { const i = window.__office.build.info(); const b = document.querySelector('.build-item.active'); return { kind: i.placeKind, label: i.placeLabel, activeKind: b ? b.dataset.kind : '', pressed: b ? b.getAttribute('aria-pressed') : '', title: document.getElementById('buildTitle').textContent }; });
+      check(bdPicked.kind === def.kind && bdPicked.activeKind === def.kind && bdPicked.pressed === 'true' && bdPicked.title.includes(def.label), `tapping the ${def.label} tile arms it for placing`, JSON.stringify(bdPicked));
+      const pt = await bp.evaluate(({ sx, sz }) => { const o = window.__office; o.debugLookAt(sx, 0.2, sz); o.step(0.02); return o.build.projectFloor(sx, sz); }, { sx, sz });
+      await bp.mouse.click(pt.x, pt.y);
+      const bdAfter = await bp.evaluate(() => { const o = window.__office; const i = o.build.info(); return { count: i.count, selected: i.selected, placeKind: i.placeKind, selRow: !document.getElementById('buildSelection').classList.contains('hidden'), selName: document.getElementById('buildSelName').textContent }; });
+      placedCount++;
+      check(bdAfter.count === placedCount && bdAfter.selected && bdAfter.selected.kind === def.kind && bdAfter.selected.floor === 0 && bdAfter.placeKind === '' && bdAfter.selRow && bdAfter.selName.length > 0, `tapping the floor places the ${def.label} and selects it`, JSON.stringify(bdAfter));
+    }
+    const afterCatalog = await bp.evaluate(() => { const o = window.__office; const s = o.getState(); return { workers: s.workers, floors: s.workerFloors.join(','), count: o.build.items().length, agents: o.build.agents().length, kinds: o.build.items().map((i) => i.kind).join(',') }; });
+    check(afterCatalog.count === 7 && afterCatalog.kinds === 'chair,desk,plant,box,pc,couch,agent' && afterCatalog.agents === 1 && afterCatalog.workers === buildBefore.workers && afterCatalog.floors === buildBefore.floors, 'all seven things sit in the office, and sandbox agents do not change the desk worker counts', JSON.stringify(afterCatalog));
+
+    await bp.keyboard.press('Escape');
+    const escClosed = await bp.evaluate(() => { const o = window.__office; return { open: o.build.isOpen(), playing: o.getState().playing, trayHidden: document.getElementById('buildTray').classList.contains('hidden') }; });
+    check(!escClosed.open && escClosed.playing && escClosed.trayHidden, 'Esc closes the tray and resumes play', JSON.stringify(escClosed));
+    await bp.keyboard.press('b');
+    await bp.evaluate(() => window.__office.build.deselect());
+    const pcItem = await bp.evaluate(() => window.__office.build.items().find((i) => i.kind === 'pc'));
+    await bp.evaluate((pc) => { const o = window.__office; o.debugLookAt(pc.x, 0.55, pc.z); o.step(0.02); }, pcItem);
+    await bp.mouse.click(720, 450);
+    const selPc = await bp.evaluate(() => window.__office.build.info());
+    check(selPc.selected && selPc.selected.id === pcItem.id && selPc.selected.kind === 'pc', 'tapping a placed PC tower selects it', JSON.stringify(selPc.selected));
+
+    await bp.evaluate(() => { const o = window.__office; const c = o.build.items().find((i) => i.kind === 'chair'); o.build.select(c.id); });
+    check((await bp.locator('#buildSelName').textContent()) === 'Chair', 'selecting a chair shows its action row');
+    await bp.click('#buildMove');
+    const movingChair = await bp.evaluate(() => { const i = window.__office.build.info(); return { moveMode: i.moveMode, cls: document.getElementById('buildTray').classList.contains('moving'), moveText: document.getElementById('buildMove').textContent, itemsHidden: getComputedStyle(document.getElementById('buildItems')).display === 'none' }; });
+    check(movingChair.moveMode && movingChair.cls && movingChair.itemsHidden && /floor/i.test(movingChair.moveText), 'Move folds the item grid away and waits for a floor tap', JSON.stringify(movingChair));
+    const mpt = await bp.evaluate(() => { const o = window.__office; o.debugLookAt(4, 0.2, 14); o.step(0.02); return o.build.projectFloor(4, 14); });
+    await bp.mouse.click(mpt.x, mpt.y);
+    const movedChair = await bp.evaluate(() => { const o = window.__office; const i = o.build.info(); return { x: i.selected.x, z: i.selected.z, kind: i.selected.kind, moveMode: i.moveMode, cls: document.getElementById('buildTray').classList.contains('moving') }; });
+    check(movedChair.kind === 'chair' && movedChair.moveMode === false && !movedChair.cls && Math.abs(movedChair.x - 4) < 1.2 && Math.abs(movedChair.z - 14) < 1.2, 'tapping the floor moves the selected chair there', JSON.stringify(movedChair));
+
+    await bp.click('#buildTurnR');
+    const rotA = await bp.evaluate(() => window.__office.build.info().selected.rot);
+    await bp.keyboard.press('q');
+    const rotB = await bp.evaluate(() => window.__office.build.info().selected.rot);
+    await bp.keyboard.press('e');
+    await bp.keyboard.press('e');
+    const rotC = await bp.evaluate(() => window.__office.build.info().selected.rot);
+    check(Math.abs(rotA - Math.PI / 4) < 0.01 && Math.abs(rotB) < 0.01 && Math.abs(rotC - Math.PI / 2) < 0.01, 'Q turns the selected thing left and E turns it right', JSON.stringify({ rotA, rotB, rotC }));
+
+    const countBeforeBin = await bp.evaluate(() => { const o = window.__office; const b = o.build.items().find((i) => i.kind === 'box'); o.build.select(b.id); return o.build.info().count; });
+    await bp.click('#buildBin');
+    const binned = await bp.evaluate(() => { const o = window.__office; const i = o.build.info(); return { count: i.count, selectedId: i.selectedId, selHidden: document.getElementById('buildSelection').classList.contains('hidden'), hasBox: o.build.items().some((x) => x.kind === 'box'), open: i.open }; });
+    check(binned.count === countBeforeBin - 1 && !binned.selectedId && binned.selHidden && !binned.hasBox && binned.open, 'Bin it removes the selected thing and keeps the tray open', JSON.stringify(binned));
+
+    const agentItem = await bp.evaluate(() => { const o = window.__office; const a = o.build.agents()[0]; o.build.select(a.id); return a; });
+    const agentSelUi = await bp.evaluate(() => ({ row: !document.getElementById('buildAgentRow').classList.contains('hidden'), input: document.getElementById('buildAgentName').value, name: document.getElementById('buildSelName').textContent, target: window.__office.getState().meeting.target }));
+    check(agentSelUi.row && agentSelUi.input === 'Agent 1' && agentSelUi.name === 'Agent 1' && agentSelUi.target && agentSelUi.target.id === agentItem.agentId, 'selecting an agent shows its name box and makes it the meeting target', JSON.stringify(agentSelUi));
+    await bp.click('#buildAgentName');
+    await bp.keyboard.press('Control+a');
+    await bp.keyboard.type('Terry');
+    const typedName = await bp.evaluate(() => { const o = window.__office; return { name: o.build.info().selected.name, input: document.getElementById('buildAgentName').value, open: o.build.isOpen(), target: o.getState().meeting.target.name, agent: o.build.agents()[0] }; });
+    check(typedName.name === 'Terry' && typedName.input === 'Terry' && typedName.open && typedName.target === 'Terry' && typedName.agent.name === 'Terry', 'typing a name renames the agent as you type', JSON.stringify(typedName));
+    await bp.fill('#buildAgentName', 'Terry Two');
+    await bp.click('#buildRename');
+    const savedName = await bp.evaluate(() => ({ name: window.__office.build.info().selected.name, input: document.getElementById('buildAgentName').value, focused: document.activeElement === document.getElementById('buildAgentName'), open: window.__office.build.isOpen() }));
+    check(savedName.name === 'Terry Two' && savedName.input === 'Terry Two' && !savedName.focused && savedName.open, 'Save name keeps the typed name and leaves the name box', JSON.stringify(savedName));
+    await bp.fill('#buildAgentName', 'Terry');
+    await bp.click('#buildRename');
+    check((await bp.evaluate(() => window.__office.build.agents()[0].name)) === 'Terry', 'the agent keeps the new name Terry');
+
+    await bp.click('#buildMove');
+    const apt = await bp.evaluate(() => { const o = window.__office; o.debugLookAt(-5, 0.2, 15); o.step(0.02); return o.build.projectFloor(-5, 15); });
+    await bp.mouse.click(apt.x, apt.y);
+    const movedAgent = await bp.evaluate(() => { const o = window.__office; const s = o.build.info().selected; const a = o.build.agents()[0]; return { x: s.x, z: s.z, name: s.name, ax: a.x, az: a.z }; });
+    check(Math.abs(movedAgent.x + 5) < 1.3 && Math.abs(movedAgent.z - 15) < 1.3 && Math.abs(movedAgent.ax - movedAgent.x) < 0.01 && movedAgent.name === 'Terry', 'an agent moves to the tapped floor spot like any other thing', JSON.stringify(movedAgent));
+    await bp.keyboard.press('e');
+    const agentTurned = await bp.evaluate(() => { const o = window.__office; const r = o.build.info().selected.rot; o.step(0.05); return { rot: r, name: o.build.agents()[0].name }; });
+    await bp.keyboard.press('q');
+    check(Math.abs(agentTurned.rot - Math.PI / 4) < 0.01 && agentTurned.name === 'Terry', 'an agent turns with Q and E too', JSON.stringify(agentTurned));
+
+    await bp.click('#buildTalk');
+    const talkOpen = await bp.evaluate(() => { const o = window.__office; const s = o.getState(); return { panelOpen: s.panelOpen, trayOpen: o.build.isOpen(), playing: s.playing, title: document.getElementById('panelTitle').textContent, report: document.getElementById('reportCount').textContent, meeting: s.meeting.target }; });
+    check(talkOpen.panelOpen && !talkOpen.trayOpen && !talkOpen.playing && talkOpen.title === 'Terry' && /No report yet/.test(talkOpen.report) && talkOpen.meeting && talkOpen.meeting.name === 'Terry', 'Talk closes the tray and opens the existing note box for the agent', JSON.stringify(talkOpen));
+    await bp.fill('#noteInput', 'Please water the plants.');
+    await bp.click('#sendNoteBtn');
+    const noteRes = await bp.evaluate(() => { const o = window.__office; return { feedback: document.getElementById('noteFeedback').textContent, bubbles: o.getState().bubbles, message: document.getElementById('panelMessage').textContent }; });
+    check(/Note delivered to Terry\./.test(noteRes.feedback) && noteRes.bubbles.length > 0 && noteRes.message === 'Please water the plants.', 'the note box delivers a note and the agent answers with a speech bubble', JSON.stringify(noteRes));
+    await bp.keyboard.press('Escape');
+    const afterPanel = await bp.evaluate(() => { const s = window.__office.getState(); return { panelOpen: s.panelOpen, playing: s.playing, trayOpen: window.__office.build.isOpen() }; });
+    check(!afterPanel.panelOpen && afterPanel.playing && !afterPanel.trayOpen, 'closing the note box resumes normal play', JSON.stringify(afterPanel));
+    const meetingAgent = await bp.evaluate(() => window.__office.meeting.press('praise'));
+    const meetingRes = await bp.evaluate(() => ({ info: window.__office.meeting.info(), state: window.__office.getState().meeting, bubbles: window.__office.getState().bubbles }));
+    check(meetingAgent.ok === true && meetingAgent.workerId === agentItem.agentId && meetingRes.state.target && meetingRes.state.target.name === 'Terry' && meetingRes.state.last && meetingRes.state.last.text === 'Praise' && meetingRes.bubbles.some((b) => /Praise! On it\./.test(b)), 'the meeting buttons message the selected agent and the agent answers', JSON.stringify({ press: meetingAgent, last: meetingRes.state.last, bubbles: meetingRes.bubbles }));
+
+    await bp.evaluate(() => { const o = window.__office; o.debugTeleport(0, 22, 0, 0); o.step(0.05); });
+    const wz0 = await bp.evaluate(() => window.__office.getState().player.z);
+    await bp.keyboard.down('w');
+    await bp.evaluate(() => window.__office.step(0.4));
+    await bp.keyboard.up('w');
+    const wz1 = await bp.evaluate(() => window.__office.getState().player.z);
+    check(wz0 - wz1 > 1.2, 'walking still works after using build mode', `z ${wz0} -> ${wz1.toFixed(2)}`);
+    await bp.evaluate(() => { const o = window.__office; o.step(0.2); const a = o.build.agents()[0]; o.debugTeleport(a.x, a.z + 2.3, 0, 0); o.debugLookAt(a.x, 1.0, a.z); o.step(0.05); });
+    const aimPrompt = await bp.evaluate(() => ({ prompt: document.getElementById('prompt').textContent, hot: document.getElementById('crosshair').classList.contains('hot') }));
+    check(/Talk to Terry/.test(aimPrompt.prompt) && aimPrompt.hot, 'aiming at an agent shows a Talk prompt with E', JSON.stringify(aimPrompt));
+    await bp.keyboard.press('e');
+    const talkByE = await bp.evaluate(() => { const s = window.__office.getState(); return { panelOpen: s.panelOpen, title: document.getElementById('panelTitle').textContent }; });
+    check(talkByE.panelOpen && talkByE.title === 'Terry', 'pressing E at an agent opens its note box', JSON.stringify(talkByE));
+    await bp.keyboard.press('Escape');
+
+    await bp.evaluate(() => { const o = window.__office; o.debugTeleport(0, 22, 0, 0); o.step(0.1); });
+    const reportPrep = await bp.evaluate(() => { const o = window.__office; const w = o.getState().workerList.find((x) => x.state === 'desk'); o.openDesk(w.id); return { ok: o.getState().panelOpen, count: document.getElementById('reportCount').textContent }; });
+    await bp.keyboard.press('d');
+    const reportAfterD = await bp.evaluate(() => document.getElementById('reportCount').textContent);
+    await bp.keyboard.press('a');
+    const reportAfterA = await bp.evaluate(() => document.getElementById('reportCount').textContent);
+    check(/^Report 1 of [2-9]/.test(reportPrep.count) && /^Report 2 of/.test(reportAfterD) && reportAfterA === reportPrep.count, 'reports still switch with D and A at a monitor', JSON.stringify({ start: reportPrep.count, next: reportAfterD, prev: reportAfterA }));
+    await bp.keyboard.press('Escape');
+    await bp.keyboard.press('2');
+    const toolTwo = await bp.evaluate(() => window.__office.getState().selectedTool);
+    await bp.keyboard.press('1');
+    const toolOne = await bp.evaluate(() => window.__office.getState().selectedTool);
+    check(toolTwo === 'newspaper' && toolOne === 'whip', 'tool keys 1-6 still select tools after build mode', JSON.stringify({ toolTwo, toolOne }));
+
+    const whipAgent = await bp.evaluate(() => { const o = window.__office; const a = o.build.agents()[0]; const res = o.hitWorker(a.id, 'whip'); o.step(0.2); const hit = o.build.agents()[0]; o.step(4); o.step(3); const back = o.build.agents()[0]; return { res, hitState: hit.state, backState: back.state, x: back.x, z: back.z, count: o.build.agents().length }; });
+    check(whipAgent.res && whipAgent.res.ok === true && whipAgent.hitState === 'ragdoll' && whipAgent.backState === 'desk' && Math.abs(whipAgent.x - movedAgent.x) < 0.01 && Math.abs(whipAgent.z - movedAgent.z) < 0.01 && whipAgent.count === 1, 'a whip hit knocks a sandbox agent over and it walks back to its own spot', JSON.stringify(whipAgent));
+
+    const lobbyBuild = await bp.evaluate(() => { const o = window.__office; o.debugFloor(1); o.debugTeleport(0, 14, 0, 0); const before = o.build.items().length; const r = o.build.place('plant', 1.5, 10, { select: false }); o.step(0.05); const after = o.build.items(); return { floor: o.getState().floor, placedFloor: r.floor, item: after.find((i) => i.kind === 'plant' && i.floor === 1), before, count: after.length, workers: o.getState().workers, agents: o.build.agents().length, floor0: after.filter((i) => i.floor === 0).length }; });
+    check(lobbyBuild.floor === 1 && lobbyBuild.placedFloor === 1 && lobbyBuild.item && lobbyBuild.count === lobbyBuild.before + 1 && lobbyBuild.floor0 === 6 && lobbyBuild.workers === buildBefore.workers && lobbyBuild.agents === 1, 'things placed on the lobby floor stay on that floor and desk worker counts stay the same', JSON.stringify(lobbyBuild));
+    check(errorsBuild.length === 0, 'desktop build page has no uncaught errors', errorsBuild.join(' | '));
+    await bp.close();
+    await buildCtx.close();
+
+    // ---------- 10b. Build tray on a phone viewport ----------
+    console.log('\n[10b] Build tray on a phone (390x844 portrait, 844x390 landscape)');
+    const buildPhoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await buildPhoneCtx.route('**/live/freebuff.json*', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ updatedAt: new Date().toISOString(), source: 'freebuff', projects: [] })
+    }));
+    const errorsBuildPhone = [];
+    const pp = await openGame(buildPhoneCtx, pageUrl, errorsBuildPhone);
+    await waitFor(() => pp.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo mode for phone build tests', 8000);
+    const tapSel = async (sel) => { const b = await pp.locator(sel).boundingBox(); await pp.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
+    const touchLayout = await pp.evaluate(() => { const b = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height, text: document.getElementById(id).textContent.trim() }; }; return { build: b('touchBuild'), stick: b('touchStick'), use: b('touchUse'), act: b('touchAct'), vw: innerWidth, vh: innerHeight, visible: getComputedStyle(document.getElementById('touchControls')).display !== 'none' }; });
+    const hitsP = (a, b) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+    check(touchLayout.visible && touchLayout.build.text === 'BUILD' && touchLayout.build.w >= 44 && touchLayout.build.h >= 44 && touchLayout.build.l >= 0 && touchLayout.build.r <= touchLayout.vw && touchLayout.build.t >= 0 && touchLayout.build.b <= touchLayout.vh && !hitsP(touchLayout.build, touchLayout.stick) && !hitsP(touchLayout.build, touchLayout.use), 'the phone shows a clear BUILD button next to USE and ACT', JSON.stringify(touchLayout.build));
+    const pStartBox = await pp.locator('#startBtn').boundingBox();
+    await pp.touchscreen.tap(pStartBox.x + pStartBox.width / 2, pStartBox.y + pStartBox.height / 2);
+    await waitFor(() => pp.evaluate(() => window.__office.getState().playing === true), 'touch play after CLOCK IN for build tests', 4000);
+    await pp.evaluate(() => { const o = window.__office; o.debugTeleport(0, 22, 0, 0); o.step(0.05); });
+    const pitchBeforeBuild = await pp.evaluate(() => window.__office.getState().player.pitch);
+    await tapSel('#touchBuild');
+    const pOpen = await pp.evaluate(() => { const o = window.__office; const tray = document.getElementById('buildTray'); const tr = tray.getBoundingClientRect(); const close = document.getElementById('buildClose').getBoundingClientRect(); const items = [...document.querySelectorAll('.build-item')].map((b) => { const r = b.getBoundingClientRect(); const cs = getComputedStyle(b); const cv = b.querySelector('canvas').getBoundingClientRect(); return { kind: b.dataset.kind, text: b.textContent.trim(), w: r.width, h: r.height, top: r.top, bottom: r.bottom, left: r.left, right: r.right, fs: parseFloat(cs.fontSize), icon: cv.width }; }); return { open: o.build.isOpen(), playing: o.getState().playing, body: document.body.classList.contains('build-open'), touchDisplay: getComputedStyle(document.getElementById('touchControls')).display, pitch: o.getState().player.pitch, tray: { top: tr.top, bottom: tr.bottom, h: tr.height, left: tr.left, right: tr.right, scrollH: tray.scrollHeight, clientH: tray.clientHeight }, close: { w: close.width, h: close.height, top: close.top, bottom: close.bottom, text: document.getElementById('buildClose').textContent.trim() }, items, vw: innerWidth, vh: innerHeight }; });
+    check(pOpen.open && !pOpen.playing && pOpen.body && pOpen.touchDisplay === 'none' && pOpen.pitch < -0.4, 'tapping BUILD on the phone opens the tray, pauses walking and folds the touch controls away', JSON.stringify({ open: pOpen.open, playing: pOpen.playing, touchDisplay: pOpen.touchDisplay, pitch: pOpen.pitch }));
+    check(pOpen.items.length === 7 && pOpen.items.every((it, i) => it.text === ['Chair', 'Desk', 'Plant', 'Box', 'PC Tower', 'Couch', 'Agent Worker'][i] && it.w >= 100 && it.h >= 56 && it.fs >= 15 && it.icon >= 40 && it.top >= 0 && it.bottom <= pOpen.vh && it.left >= 0 && it.right <= pOpen.vw), 'the phone tray shows seven big items with big labels, all on screen', JSON.stringify(pOpen.items.map((it) => ({ t: it.text, w: Math.round(it.w), h: Math.round(it.h), fs: it.fs, icon: Math.round(it.icon) }))));
+    check(pOpen.close.text === 'DONE' && pOpen.close.w >= 80 && pOpen.close.h >= 48 && pOpen.close.top >= 0 && pOpen.close.bottom <= pOpen.vh, 'the phone tray has one big DONE button to close it', JSON.stringify(pOpen.close));
+    check(pOpen.tray.scrollH <= pOpen.tray.clientH + 1 && pOpen.tray.top >= pOpen.vh * 0.4 && pOpen.tray.left >= 4 && pOpen.tray.right <= pOpen.vw - 4, 'the phone tray has no clutter or scrolling and leaves the top of the view clear', JSON.stringify(pOpen.tray));
+    await tapSel('.build-item[data-kind="plant"]');
+    const pFloorPt = await pp.evaluate(() => { const o = window.__office; o.step(0.05); return o.build.projectFloor(0, 16); });
+    const plantTapClear = pFloorPt.y < pOpen.tray.top;
+    await pp.touchscreen.tap(pFloorPt.x, pFloorPt.y);
+    const pPlaced = await pp.evaluate(() => { const o = window.__office; const i = o.build.info(); return { count: i.count, selected: i.selected, row: !document.getElementById('buildSelection').classList.contains('hidden'), selName: document.getElementById('buildSelName').textContent }; });
+    check(plantTapClear && pPlaced.count === 1 && pPlaced.selected && pPlaced.selected.kind === 'plant' && pPlaced.selected.floor === 0 && Math.abs(pPlaced.selected.z - 16) < 1.5 && pPlaced.row && pPlaced.selName === 'Plant', 'tapping a tray item and then the floor places the plant on the phone', JSON.stringify(pPlaced));
+    await tapSel('#buildClose');
+    const pClosed = await pp.evaluate(() => { const o = window.__office; return { open: o.build.isOpen(), playing: o.getState().playing, body: document.body.classList.contains('build-open'), touchDisplay: getComputedStyle(document.getElementById('touchControls')).display, trayHidden: document.getElementById('buildTray').classList.contains('hidden'), pitch: o.getState().player.pitch }; });
+    check(!pClosed.open && pClosed.playing && !pClosed.body && pClosed.touchDisplay !== 'none' && pClosed.trayHidden && Math.abs(pClosed.pitch - pitchBeforeBuild) < 0.02, 'one tap on DONE closes the tray and returns to play on the phone', JSON.stringify(pClosed));
+
+    await tapSel('#touchBuild');
+    await pp.evaluate(() => { const o = window.__office; const p = o.build.items()[0]; o.build.select(p.id); });
+    await tapSel('#buildMove');
+    const pMoving = await pp.evaluate(() => { const o = window.__office; const tray = document.getElementById('buildTray').getBoundingClientRect(); return { moveMode: o.build.info().moveMode, cls: document.getElementById('buildTray').classList.contains('moving'), trayTop: tray.top, itemsDisplay: getComputedStyle(document.getElementById('buildItems')).display }; });
+    check(pMoving.moveMode && pMoving.cls && pMoving.itemsDisplay === 'none' && pMoving.trayTop >= 430, 'on a phone, Move folds the tray to a small bar so the floor is easy to tap', JSON.stringify(pMoving));
+    const pMovePt = await pp.evaluate(() => { const o = window.__office; o.step(0.05); return o.build.projectFloor(2.5, 15); });
+    await pp.touchscreen.tap(pMovePt.x, pMovePt.y);
+    const phMoved = await pp.evaluate(() => { const o = window.__office; const s = o.build.info().selected; return { kind: s.kind, x: s.x, z: s.z, moveMode: o.build.info().moveMode }; });
+    check(phMoved.kind === 'plant' && !phMoved.moveMode && Math.abs(phMoved.x - 2.5) < 1.3 && Math.abs(phMoved.z - 15) < 1.3, 'tapping the floor moves the plant on the phone', JSON.stringify(phMoved));
+    await tapSel('.build-item[data-kind="agent"]');
+    const pAgentPt = await pp.evaluate(() => { const o = window.__office; o.step(0.05); return o.build.projectFloor(-2, 17); });
+    await pp.touchscreen.tap(pAgentPt.x, pAgentPt.y);
+    const pAgent = await pp.evaluate(() => { const o = window.__office; const i = o.build.info(); const input = document.getElementById('buildAgentName'); const talk = document.getElementById('buildTalk').getBoundingClientRect(); const ir = input.getBoundingClientRect(); return { selected: i.selected, agents: o.build.agents().length, workers: o.getState().workers, row: !document.getElementById('buildAgentRow').classList.contains('hidden'), inputVal: input.value, inputRect: { w: ir.width, h: ir.height }, talk: { w: talk.width, h: talk.height, bottom: talk.bottom, top: talk.top }, vh: innerHeight }; });
+    check(pAgent.selected && pAgent.selected.kind === 'agent' && pAgent.agents === 1 && pAgent.workers === 17 && pAgent.row && pAgent.inputVal === 'Agent 1', 'placing an agent on the phone adds one sandbox worker, not a desk worker', JSON.stringify({ selected: pAgent.selected, agents: pAgent.agents, workers: pAgent.workers }));
+    check(pAgent.inputRect.h >= 44 && pAgent.inputRect.w >= 200 && pAgent.talk.h >= 48 && pAgent.talk.w >= 100 && pAgent.talk.top >= 0 && pAgent.talk.bottom <= pAgent.vh, 'the phone shows a big name box and Talk button for the selected agent', JSON.stringify({ input: pAgent.inputRect, talk: pAgent.talk }));
+    await pp.fill('#buildAgentName', 'Sam');
+    const pNamed = await pp.evaluate(() => { const o = window.__office; return { name: o.build.info().selected.name, agent: o.build.agents()[0].name, selName: document.getElementById('buildSelName').textContent }; });
+    check(pNamed.name === 'Sam' && pNamed.agent === 'Sam' && pNamed.selName === 'Sam', 'typing a name on the phone renames the agent', JSON.stringify(pNamed));
+    await tapSel('#buildTalk');
+    const pTalk = await pp.evaluate(() => { const o = window.__office; const s = o.getState(); return { panelOpen: s.panelOpen, trayOpen: o.build.isOpen(), title: document.getElementById('panelTitle').textContent, meeting: s.meeting.target, panelVisible: !document.getElementById('panel').classList.contains('hidden') }; });
+    check(pTalk.panelOpen && !pTalk.trayOpen && pTalk.title === 'Sam' && pTalk.meeting && pTalk.meeting.name === 'Sam' && pTalk.panelVisible, 'Talk on the phone opens the existing note box for the agent', JSON.stringify(pTalk));
+    await pp.fill('#noteInput', 'Say hello to the office.');
+    await tapSel('#sendNoteBtn');
+    const pNote = await pp.evaluate(() => ({ feedback: document.getElementById('noteFeedback').textContent, bubbles: window.__office.getState().bubbles }));
+    check(/Note delivered to Sam\./.test(pNote.feedback) && pNote.bubbles.length > 0, 'the phone note box delivers a note and the agent answers', JSON.stringify(pNote));
+    await tapSel('#panelClose');
+    await waitFor(() => pp.evaluate(() => window.__office.getState().playing === true && !window.__office.getState().panelOpen), 'phone play after closing the agent note box', 3000);
+
+    await pp.setViewportSize({ width: 844, height: 390 });
+    await sleep(250);
+    await tapSel('#touchBuild');
+    const landTray = await pp.evaluate(() => { const tray = document.getElementById('buildTray'); const r = tray.getBoundingClientRect(); const c = document.getElementById('buildClose').getBoundingClientRect(); const items = [...document.querySelectorAll('.build-item')]; const visibleItems = items.filter((b) => { const q = b.getBoundingClientRect(); return q.top >= 0 && q.bottom <= innerHeight && q.left >= 0 && q.right <= innerWidth && q.height >= 44; }).length; return { open: window.__office.build.isOpen(), tray: { top: r.top, bottom: r.bottom, h: r.height, left: r.left, right: r.right, scrollH: tray.scrollHeight, clientH: tray.clientHeight }, close: { top: c.top, bottom: c.bottom, h: c.height, w: c.width }, visibleItems, totalItems: items.length, vw: innerWidth, vh: innerHeight }; });
+    check(landTray.open && landTray.tray.top >= 0 && landTray.tray.bottom <= landTray.vh + 1 && landTray.close.top >= 0 && landTray.close.bottom <= landTray.vh && landTray.close.h >= 44 && landTray.visibleItems === 7 && landTray.tray.scrollH <= landTray.tray.clientH + 1, 'the phone tray still fits in landscape with all seven items and DONE on screen', JSON.stringify(landTray));
+    await tapSel('#buildClose');
+    const landClosed = await pp.evaluate(() => ({ open: window.__office.build.isOpen(), playing: window.__office.getState().playing }));
+    check(!landClosed.open && landClosed.playing, 'one tap on DONE closes the tray in landscape too', JSON.stringify(landClosed));
+    check(errorsBuildPhone.length === 0, 'phone build page has no uncaught errors', errorsBuildPhone.join(' | '));
+    await pp.close();
+    await buildPhoneCtx.close();
+
     console.log(`\nAll ${passed} checks passed.`);
   } catch (err) {
     console.error(`\nFAILED: ${(err && err.stack) || err}`);

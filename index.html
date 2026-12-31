@@ -37,6 +37,7 @@
       <span><kbd>Mouse click</kbd> look</span>
       <span><kbd>E</kbd> interact</span>
       <span><kbd>1-6</kbd> tools</span>
+      <span><kbd>B</kbd> build</span>
     </div>
 
     <div id="crosshair" aria-hidden="true"><span></span></div>
@@ -70,6 +71,7 @@
     <div id="touchControls" aria-label="Touch controls">
       <div id="touchStick" aria-label="Move"><div id="touchKnob"></div></div>
       <div id="touchActions">
+        <button id="touchBuild" class="touch-btn build-btn" type="button" aria-label="Build mode">BUILD</button>
         <button id="touchUse" class="touch-btn" type="button" aria-label="Use tool">USE</button>
         <button id="touchAct" class="touch-btn" type="button" aria-label="Interact">ACT</button>
       </div>
@@ -89,6 +91,8 @@
         <div><kbd>1 2 3 4</kbd><span>Pick whip, newspaper, spray or stamp</span></div>
         <div><kbd>5 6</kbd><span>Use the bat or gun after you take it from the armory</span></div>
         <div><kbd>Click</kbd><span>Use the tool in your hand</span></div>
+        <div><kbd>B</kbd><span>Build mode: place and move furniture and agent workers</span></div>
+        <div><kbd>Q E</kbd><span>Turn the selected thing in build mode</span></div>
         <div><kbd>Esc</kbd><span>Free the mouse</span></div>
       </div>
       <div class="tool-note">Four harmless tools: <b>Whip</b> (pop!), <b>Newspaper</b> (whap!), <b>Spray</b> (pssst!), <b>Stamp</b> (PROMOTED / FIRED). Floor 3 also has an <b>Armory</b> with a bat and a cartoon gun; the Lobby has a <b>Meeting Room</b> with five chat buttons. The ground floor has a <b>Game Shop</b> and a big <b>Launcher</b> screen that opens the finished game.</div>
@@ -152,6 +156,34 @@
       <button id="lookPutBack" class="big-btn small" type="button">PUT IT BACK</button>
       <span id="lookFeedback" class="note-feedback">Press E again or Esc to put it back.</span>
     </div>
+  </section>
+
+  <section id="buildTray" class="build-tray hidden" aria-label="Build mode tray">
+    <div class="build-head">
+      <span class="build-badge">BUILD</span>
+      <h2 id="buildTitle">Pick a thing to place</h2>
+      <button id="buildClose" class="build-close" type="button" aria-label="Close build tray">DONE</button>
+    </div>
+    <div id="buildItems" class="build-items" role="group" aria-label="Things to place"></div>
+    <div id="buildSelection" class="build-selection hidden">
+      <div class="build-sel-head">
+        <span id="buildSelName">Thing</span>
+        <span id="buildSelHint">Tap Move, turn with Q / E, or bin it.</span>
+      </div>
+      <div class="build-sel-row">
+        <button id="buildMove" class="build-act" type="button">Move</button>
+        <button id="buildTurnL" class="build-act" type="button">Turn left</button>
+        <button id="buildTurnR" class="build-act" type="button">Turn right</button>
+        <button id="buildBin" class="build-act danger" type="button">Bin it</button>
+      </div>
+      <div id="buildAgentRow" class="build-agent hidden">
+        <label for="buildAgentName">Worker name</label>
+        <input id="buildAgentName" type="text" maxlength="24" placeholder="Type a name" aria-label="Worker name" autocomplete="off" />
+        <button id="buildRename" class="build-act" type="button">Save name</button>
+        <button id="buildTalk" class="build-act talk" type="button">Talk (note box)</button>
+      </div>
+    </div>
+    <div id="buildHint" class="build-hint">Tap a thing above, then tap the floor to place it.</div>
   </section>
 
   <div id="fatal" class="fatal hidden" role="alert"></div>

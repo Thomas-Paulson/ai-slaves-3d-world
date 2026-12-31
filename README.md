@@ -47,6 +47,18 @@ A note is delivered only when that exact chat is open and its message box is emp
 - **Break area (Break Room & Print, floor 3)**: a teal couch with cushions and a low coffee table on a navy-and-gold rug, next to a hanging **BREAK AREA · SIT. SIP. STARE.** sign. The room also holds the blue-and-pink vending machine and the water cooler. Take the lift to floor 3 to see it.
 - **Worker idle life**: working workers type at their desk with both hands tapping the keyboard. Every worker at a desk breathes, shifts and, every 8.5 to 10.5 seconds, lifts a little coffee cup to their mouth and takes a sip. The sips are staggered, so neighbours do not all sip at once. Workers stop sipping while knocked over and walk back to the desk.
 
+### Build mode (sandbox)
+
+Press `B` (or tap **BUILD** on a phone) to open the build tray. It is a simple sandbox for the office:
+
+- The tray holds seven things: **Chair**, **Desk**, **Plant**, **Box**, **PC Tower**, **Couch** and **Agent Worker**. Each has a big drawn icon and a big label.
+- Tap a thing in the tray, then tap the floor to place it. The new thing is selected at once (a yellow ring shows it), and the tray stays open for the next thing.
+- Tap a placed thing to select it. Use **Move** and then tap the floor to move it, **Turn left** / **Turn right** (or the `Q` and `E` keys) to turn it in 45-degree steps, or **Bin it** to remove it.
+- **Agent Worker** places a real worker who stands in the office. Select the agent and type in the **Worker name** box to rename it (or press **Save name**). **Talk (note box)** opens the same desk panel with the note box, or walk up and press `E`. The agent answers with a speech bubble. A selected agent also becomes the target of the Meeting Room buttons. Sandbox agents never count as desk workers, so the HUD and desk counts stay the same. Tools and the whip work on them too: they fall over and walk back to their spot.
+- Things stay on the floor where you placed them; the ground floor, the Lobby and the Break Room floor each keep their own things.
+- While the tray is open, walking and looking pause, the camera tilts down to show the floor, and the tray folds the item grid away while you move something.
+- On a phone, the tray is a clean bottom sheet: two big items per row with big labels, and one big **DONE** button closes it with one tap. The **BUILD** button sits next to USE and ACT. In landscape the tray switches to four items per row so it still fits.
+
 ### Meeting room (Lobby, floor 2)
 
 The Meeting Room is the glass-walled room on the left side of the Lobby floor. A long table holds five chunky buttons on its front console: **Progress**, **Blockers**, **Code review**, **Challenge** and **Praise**. Aim at one and press `E` (or `ACT` on touch). The button presses down and posts its label as a note to a worker's chat through the same bridge route as the desk note box (`/note`). The big screen on the back wall shows who will get the message and the last message sent.
@@ -72,9 +84,11 @@ The Armory is the glass-walled room on the right side of the Break Room & Print 
 | `A` `D` at a monitor | Switch between the reports (or use the Previous / Next buttons) |
 | `1` `2` `3` `4` or mouse wheel | Whip, newspaper, spray bottle, rubber stamp |
 | `5` `6` or mouse wheel | Baseball bat and gun, after you take them from the Armory |
-| `Esc` | Pause and free the mouse |
+| `B` | Open or close the build tray (tap `BUILD` on touch) |
+| `Q` `E` in build mode | Turn the selected thing left or right in 45-degree steps |
+| `Esc` | Close the build tray or desk panel; pause and free the mouse |
 
-On a phone or touch screen: use the left stick to walk, drag on the picture to look, and tap `USE` or `ACT`. Touch buttons show only on touch devices. If the browser blocks mouse capture, the start card offers **PLAY WITHOUT MOUSE CAPTURE**.
+On a phone or touch screen: use the left stick to walk, drag on the picture to look, and tap `BUILD`, `USE` or `ACT`. Touch buttons show only on touch devices. If the browser blocks mouse capture, the start card offers **PLAY WITHOUT MOUSE CAPTURE**.
 
 ## Live Freebuff feed (works with your PC off)
 
@@ -164,7 +178,7 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **351 items**, including:
+`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **415 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
 - the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
@@ -178,6 +192,7 @@ npm test
 - sample `/ingest` posts for Freebuff, Claude and ChatGPT, then real worker titles and statuses (working, waiting, done, failed, idle) in the 3D office instead of demo names;
 - the status page and `/health` showing all three sites connected;
 - ground-floor corridor signs pointing to each game room and the break area, the big launcher screen opening the game's own page in a new tab and saying on screen what it launches, and the Game Shop's six boxed games each showing a name, a drawn cover and a price, with pickup, look card and put-back;
+- build mode: `B` and the phone **BUILD** button open a tray of seven things; each one places on the floor, selects, moves, turns with `Q` / `E` and bins; a placed agent can be renamed by typing, talked to with the existing note box and targeted by the meeting buttons without changing desk worker counts; and the 390x844 phone tray keeps big items, big labels and a one-tap **DONE**, in portrait and landscape;
 - every desk's glowing PC tower (pulsing light in several colours), small plant, keyboard and coffee cup; the break area's couch, vending machine and water cooler; and worker idle life: typing arms, no frozen worker, every worker sipping coffee at a staggered time with the cup in hand;
 - the Meeting Room's five buttons (Progress, Blockers, Code review, Challenge, Praise) each posting their label to the selected worker's chat through `/notes`, and the same buttons explaining they are read-only in the live feed;
 - the Armory's bat and gun coming off the wall with `E`, the bat hit making the worker say "Ow! I'm calling human resources!" and then "Buddy, I am HR." in order, and a gun hit getting a reaction line;
@@ -197,7 +212,8 @@ The first time, run `npx playwright install chromium` if the browser is missing.
 | `live/freebuff.json` | Live Freebuff chat state, refreshed by Buffy on every wake. The game reads it from the site. |
 | `src/bridge.js` | Game side: reads the live feed every 30 seconds, polls the bridge `/state` every second, posts `/note`, holds the demo office. |
 | `src/reports.js` | Worker names and jobs for the desk signs, report data from each chat, the report picture and report date/status helpers. |
-| `src/main.js` | Game loop, input, tools, desk panel, meeting buttons, armory pickups, launcher screen, Game Shop look card, badge. |
+| `src/main.js` | Game loop, input, tools, desk panel, meeting buttons, armory pickups, launcher screen, Game Shop look card, build mode hooks, badge. |
+| `src/build.js` | Build mode (`BuildMode`, `BUILD_ITEMS`): the sandbox tray, item meshes, placing, selecting, moving, turning, binning, sandbox agent workers, tray UI and the `window.__office.build` inspection API. |
 | `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, desk signs, departments. `world.js` places each department in a glass-walled room with a big wall screen (`ROOM_DEFS`, `computeLayout`); workers and desks work on every floor. `props.js` adds each desk's glowing PC tower and small plant (`getDeskSummary`); `worker.js` adds typing arms and the staggered coffee sip. |
 | `src/tower.js`, `src/phones.js`, `src/eggs.js`, `src/lighting.js`, `src/audio.js`, `src/chatter.js`, `src/tools.js` | The other floors, lift, phones, eggs, lighting, sound, chatter and tools. `tower.js` also builds the Meeting Room (`MEETING_BUTTONS`, five labelled buttons and a live screen), the Armory (bat and gun wall mounts), the ground-floor corridor signs (`CORRIDOR_SIGNS`), launcher screen (`LAUNCHER`), Game Shop (`GAME_SHOP`, `SHOP_GAMES`, six boxed games with drawn covers), and the floor-3 break area lounge (`BREAK_AREA`: couch, coffee table, sign, next to the vending machine and water cooler). |
 | `userscript/buffy-office-bridge.user.js` | Tampermonkey script for Freebuff, Claude and ChatGPT. `ADAPTERS` at the top holds the selectors. |

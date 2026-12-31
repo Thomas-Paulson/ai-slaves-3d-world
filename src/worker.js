@@ -315,6 +315,8 @@ export class Worker {
     this.sipAmount = Number(sip.toFixed(3));
     this.typing = mood === 'working' && this.state === 'desk' && sip < 0.05;
     this.sipCup.visible = sip > 0.12;
+    // Sandbox agents placed in build mode stand upright instead of sitting at a desk.
+    const standing = Boolean(this.spot && this.spot.buildAgent && this.spot.standing);
     let torsoX = 0.07;
     let torsoZ = 0;
     let torsoY = 1.0;
@@ -329,7 +331,21 @@ export class Worker {
     let aLy = 1.24;
     let aRy = 1.24;
 
-    if (mood === 'working') {
+    if (standing) {
+      this.typing = false;
+      torsoX = 0.015;
+      torsoY = 1.0 + Math.sin(t * 1.8) * 0.008;
+      torsoZ = Math.sin(t * 1.1) * 0.025;
+      headX = Math.sin(t * 0.9) * 0.05;
+      headY = Math.sin(t * 0.55) * 0.36;
+      headYPos = 1.58 + Math.sin(t * 1.8) * 0.006;
+      aLx = 0.06 + Math.sin(t * 1.5) * 0.08;
+      aRx = 0.06 + Math.sin(t * 1.5 + Math.PI) * 0.08;
+      aLz = -0.14;
+      aRz = 0.14;
+      aLy = 1.24;
+      aRy = 1.24;
+    } else if (mood === 'working') {
       const sp = 13 + (this.index % 4);
       aLx = -1.24 + Math.sin(t * sp) * 0.2;
       aRx = -1.24 + Math.sin(t * sp + Math.PI) * 0.2;
@@ -391,10 +407,10 @@ export class Worker {
     this.armL.rotation.set(aLx, 0, aLz);
     this.armR.position.set(0.31, aRy, 0.02);
     this.armR.rotation.set(aRx, 0, aRz);
-    this.legL.position.set(-0.13, 0.7, 0);
-    this.legL.rotation.set(-1.35, 0, 0);
-    this.legR.position.set(0.13, 0.7, 0);
-    this.legR.rotation.set(-1.35, 0, 0);
+    this.legL.position.set(-0.13, standing ? 0.68 : 0.7, 0);
+    this.legL.rotation.set(standing ? 0 : -1.35, 0, 0);
+    this.legR.position.set(0.13, standing ? 0.68 : 0.7, 0);
+    this.legR.rotation.set(standing ? 0 : -1.35, 0, 0);
   }
 
   applyReturnPose(time, hop) {
