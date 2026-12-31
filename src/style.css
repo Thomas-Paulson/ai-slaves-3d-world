@@ -689,6 +689,7 @@ kbd {
   border-radius: 14px;
   box-shadow: 0 5px 0 rgba(31, 35, 64, 0.5);
 }
+.panel-reply { min-height: 0; margin-top: -4px; }
 .look-card .panel-message { min-height: 0; text-align: left; }
 .look-card .panel-actions { justify-content: center; }
 .look-card .note-feedback { flex-basis: 100%; text-align: center; color: #6b6482; }

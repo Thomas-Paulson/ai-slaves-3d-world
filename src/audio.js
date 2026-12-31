@@ -357,6 +357,18 @@ export class Sfx {
     this.tone({ freq: 520, to: 760, dur: 0.07, type: 'sine', gain: 0.1 });
   }
 
+  // A small soft set-down when the build tray places a thing.
+  buildPlace() {
+    this.tone({ freq: 320, to: 440, dur: 0.08, type: 'triangle', gain: 0.16 });
+    this.noise({ dur: 0.05, gain: 0.08, freq: 900, type: 'lowpass', q: 0.5, delay: 0.01 });
+  }
+
+  // A small downward swoosh when the build tray bins a thing.
+  buildBin() {
+    this.tone({ freq: 420, to: 180, dur: 0.12, type: 'triangle', gain: 0.14 });
+    this.noise({ dur: 0.09, gain: 0.07, freq: 600, sweepTo: 260, type: 'bandpass', q: 0.7 });
+  }
+
   /** Named sound, optionally positional relative to the listener. */
   play(name, pos = null) {
     this.played.push(name);
@@ -396,6 +408,8 @@ export class Sfx {
         case 'printer': this.printer(); break;
         case 'keyboard': this.keyTick(); break;
         case 'chatter': this.blip(); break;
+        case 'buildPlace': this.buildPlace(); break;
+        case 'buildBin': this.buildBin(); break;
         default: break;
       }
     } catch { /* sound is never critical */ }

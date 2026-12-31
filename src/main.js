@@ -23,7 +23,7 @@ const dom = {
   crosshair: $('crosshair'), hitMark: $('hitMark'), prompt: $('prompt'), toast: $('toast'),
   bubbles: $('bubbles'), fps: $('fps'), hotbar: $('hotbar'), panel: $('panel'), panelClose: $('panelClose'),
   panelStatus: $('panelStatus'), panelSite: $('panelSite'), panelTitle: $('panelTitle'),
-  panelMessage: $('panelMessage'), noteInput: $('noteInput'), sendNoteBtn: $('sendNoteBtn'),
+  panelMessage: $('panelMessage'), panelReply: $('panelReply'), noteInput: $('noteInput'), sendNoteBtn: $('sendNoteBtn'),
   wakeBtn: $('wakeBtn'), noteFeedback: $('noteFeedback'), fatal: $('fatal'),
   touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct'),
   reportCard: $('reportCard'), reportCount: $('reportCount'), reportShot: $('reportShot'), reportImage: $('reportImage'),
@@ -497,7 +497,10 @@ function applyFloorChange(level, opts = {}) {
 
 function rebuildOffice() {
   const hadPanel = state.panelOpen;
-  if (hadPanel) hidePanelNoRelock();
+  // A placed agent's note box stays open through a feed refresh, with the typed text kept.
+  const panelAgent = hadPanel && state.panelWorker && state.panelWorker.spot && state.panelWorker.spot.buildAgent ? state.panelWorker : null;
+  const keepPanel = Boolean(panelAgent && state.build && state.build.getAgent(panelAgent.id) === panelAgent);
+  if (hadPanel && !keepPanel) hidePanelNoRelock();
   if (state.lookOpen) {
     if (state.heldBox) state.tower?.shop.putBack(state.heldBox);
     hideLookCardNoRelock();
@@ -539,7 +542,7 @@ function rebuildOffice() {
   applyFloorVisibility();
   hidePrompt();
   updateStats();
-  if (hadPanel && !state.fallback && !state.pointerLocked) showOverlay('pause');
+  if (hadPanel && !keepPanel && !state.fallback && !state.pointerLocked) showOverlay('pause');
 }
 
 function applyOffice(data, badgeMode) {
@@ -566,13 +569,20 @@ function applyOffice(data, badgeMode) {
   updateOverlayNote();
   updateSourceLine();
   if (state.panelOpen && state.panelWorker) {
-    const w = state.workerById.get(state.panelWorker.id);
-    if (w) {
-      state.panelWorker = w;
-      state.panelSpot = w.spot;
-      fillPanel(w);
+    const cur = state.panelWorker;
+    if (cur.spot && cur.spot.buildAgent && state.build && state.build.getAgent(cur.id) === cur) {
+      // Placed agents are not part of the live worker list, so keep their panel open as it is.
+      state.panelSpot = cur.spot;
+      fillPanel(cur);
     } else {
-      hidePanelNoRelock();
+      const w = state.workerById.get(cur.id);
+      if (w) {
+        state.panelWorker = w;
+        state.panelSpot = w.spot;
+        fillPanel(w);
+      } else {
+        hidePanelNoRelock();
+      }
     }
   }
 }
@@ -1080,6 +1090,11 @@ function fillPanel(worker) {
   dom.panelSite.textContent = `${worker.spot.project.siteLabel || worker.spot.project.site} / ${worker.spot.project.name}`;
   dom.panelTitle.textContent = worker.title;
   dom.panelMessage.textContent = worker.lastMessage || 'No message snippet yet. The userscript sends the last message from an open chat.';
+  if (dom.panelReply) {
+    const reply = worker.lastReply || '';
+    dom.panelReply.textContent = reply;
+    dom.panelReply.classList.toggle('hidden', !reply);
+  }
   dom.wakeBtn.textContent = worker.isSleepy() ? 'WAKE WORKER' : 'POKE WORKER';
   dom.wakeBtn.disabled = worker.state !== 'desk';
   fillReport(worker);
@@ -1154,9 +1169,13 @@ async function handleSendNote() {
   }
   if (worker.spot.buildAgent) {
     // Sandbox agents live in this office, so a note is delivered right away and the agent answers.
+    const reply = pick(AGENT_REPLIES);
+    worker.lastNote = text;
+    worker.lastReply = reply;
     worker.lastMessage = text;
+    if (state.build) state.build.save();
     fillPanel(worker);
-    addBubble(worker, pick(AGENT_REPLIES), 'happy');
+    addBubble(worker, reply, 'happy');
     dom.noteFeedback.textContent = `Note delivered to ${worker.workerName || worker.title}.`;
     dom.noteFeedback.className = 'note-feedback';
     dom.noteInput.value = '';
@@ -2254,6 +2273,9 @@ window.__office = {
   debugFallback() {
     beginFallback();
     return true;
+  },
+  debugRefresh() {
+    return refreshOffice(true);
   },
   debugTeleport(x, z, yaw = 0, pitch = 0) {
     const maxZ = state.floor === 0 ? 26.4 : 25.6;
