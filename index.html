@@ -142,6 +142,19 @@
       <span id="noteFeedback" class="note-feedback"></span>
     </div>
     <div class="panel-tip">In the demo office, notes are not sent anywhere. Start the bridge and the userscript to send real notes.</div>
+    <div id="talkBox" class="talk-box">
+      <label class="panel-label" for="talkInput">Talk to this worker (free model)</label>
+      <textarea id="talkInput" maxlength="500" rows="2" placeholder="Type anything you want to say, then press SEND."></textarea>
+      <div class="panel-actions talk-actions">
+        <button id="talkSendBtn" class="big-btn small" type="button">SEND</button>
+        <span id="talkFeedback" class="note-feedback"></span>
+      </div>
+      <div id="talkThread" class="talk-thread hidden">
+        <div class="talk-line"><span class="talk-who">You:</span><span id="talkSent"></span></div>
+        <div id="talkReplyLine" class="talk-line hidden"><span class="talk-who">Worker:</span><span id="talkReply"></span></div>
+      </div>
+      <div class="panel-tip">Talk uses the same Freebuff link the whip uses and the free model. It needs that link and your Freebuff sign-in. If it cannot send, your words stay in the box.</div>
+    </div>
   </section>
 
   <section id="lookCard" class="panel look-card hidden" aria-label="Game box in your hands" tabindex="-1">

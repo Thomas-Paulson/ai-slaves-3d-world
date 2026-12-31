@@ -1872,6 +1872,145 @@ async function main() {
     await pp.close();
     await buildPhoneCtx.close();
 
+    // ---------- 11. Talk: free text to a worker through the Freebuff action route ----------
+    console.log('\n[11] Talk: free text to a worker through the same action route as the whip');
+    const talkText = 'Please finish the report and send it to me.';
+    const talkReply = 'On it, boss. The report is coming now.';
+    const talkFeed = {
+      updatedAt: new Date().toISOString(),
+      source: 'freebuff',
+      projects: [{ name: 'Talk Project', chats: [
+        { id: 'talk-1', title: 'Talk chat one', status: 'working', lastMessage: 'Ready for a message.' },
+        { id: 'talk-2', title: 'Talk chat two', status: 'waiting', lastMessage: 'Still waiting.' }
+      ] }]
+    };
+    const talkRequests = [];
+    let talkMode = 'ok';
+    const talkCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await talkCtx.route('**/api/office*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, projects: talkFeed.projects, updatedAt: talkFeed.updatedAt }) }));
+    await talkCtx.route('**/api/action', async (route) => {
+      const req = route.request();
+      let body = {};
+      try { body = JSON.parse(req.postData() || '{}'); } catch { body = {}; }
+      talkRequests.push({ method: req.method(), key: req.headers()['x-office-key'] || '', body });
+      if (talkMode === 'needsSignIn') {
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, step: 'gateway', needsSignIn: true, error: 'Freebuff rejected the saved sign-in cookie (HTTP 401). Sign in to freebuff.com again.' }) });
+        return;
+      }
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, action: body.action, chatId: body.chatId, preset: 'free', modelName: 'DeepSeek V4.1 Flash' }) });
+    });
+    const errorsTalk = [];
+    const talkPageUrl = `${gameUrl}/?direct=${encodeURIComponent(gameUrl)}&directkey=talkkey`;
+    const tp = await openGame(talkCtx, talkPageUrl, errorsTalk);
+    await waitFor(() => tp.evaluate(() => window.__office.getState().badgeMode === 'feed' && window.__office.getState().workers === 2), 'the Talk office from the action site', 12000);
+    const talkWorker = await tp.evaluate(() => window.__office.getState().workerList.find((w) => w.title === 'Talk chat one'));
+    await tp.evaluate((id) => window.__office.openDesk(id), talkWorker.id);
+    const talkPanel = await tp.evaluate(() => { const i = document.getElementById('talkInput'); const b = document.getElementById('talkSendBtn'); const r = i.getBoundingClientRect(); const br = b.getBoundingClientRect(); return { panelOpen: window.__office.getState().panelOpen, label: document.querySelector('#talkBox label').textContent, button: b.textContent.trim(), inputShown: r.width > 100 && r.height >= 64, btnShown: br.width >= 80 && br.height >= 40 }; });
+    check(talkPanel.panelOpen && /Talk to this worker/.test(talkPanel.label) && talkPanel.button === 'SEND' && talkPanel.inputShown && talkPanel.btnShown, 'the worker panel has a Talk text box and a Send button', JSON.stringify(talkPanel));
+
+    // A send that cannot happen: sign-in needed. Words stay, no tick.
+    talkMode = 'needsSignIn';
+    const failText = 'Do not lose these words.';
+    await tp.locator('#talkInput').fill(failText);
+    const failCallsBefore = talkRequests.length;
+    await tp.locator('#talkSendBtn').click();
+    await waitFor(() => tp.evaluate(() => document.getElementById('talkFeedback').textContent.includes('Not sent')), 'the Talk not-sent line', 5000);
+    const talkFail = await tp.evaluate(() => ({ feedback: document.getElementById('talkFeedback').textContent, cls: document.getElementById('talkFeedback').className, input: document.getElementById('talkInput').value, tick: document.getElementById('talkFeedback').textContent.includes('✓'), sent: document.getElementById('talkSent').textContent, panelOpen: window.__office.getState().panelOpen }));
+    check(talkRequests.length === failCallsBefore + 1 && talkFail.feedback.startsWith('Not sent.') && /sign-in cookie/.test(talkFail.feedback) && /bad/.test(talkFail.cls) && !talkFail.tick && talkFail.input === failText && talkFail.sent === '' && talkFail.panelOpen, 'a failed send shows the not-sent line, keeps his words in the box and shows no sent tick', JSON.stringify(talkFail));
+
+    // A real send: exact text, free model, same route as the whip.
+    talkMode = 'ok';
+    await tp.locator('#talkInput').fill(talkText);
+    await tp.locator('#talkSendBtn').click();
+    await waitFor(() => tp.evaluate(() => document.getElementById('talkFeedback').textContent.includes('Sent')), 'the Talk sent tick', 5000);
+    const talkSendReq = talkRequests.find((r) => r.body.action === 'message' && r.body.text === talkText);
+    check(Boolean(talkSendReq) && talkSendReq.method === 'POST' && talkSendReq.body.chatId === 'talk-1' && talkSendReq.body.text === talkText && talkSendReq.body.preset === 'free', 'pressing Send posts the exact typed words to the action route on the free model', JSON.stringify(talkSendReq));
+    check(Boolean(talkSendReq) && talkSendReq.key === 'talkkey', 'the action route call carries the office key', String(talkSendReq && talkSendReq.key));
+    const talkSentState = await tp.evaluate(() => ({ feedback: document.getElementById('talkFeedback').textContent, cls: document.getElementById('talkFeedback').className, sent: document.getElementById('talkSent').textContent, threadHidden: document.getElementById('talkThread').classList.contains('hidden'), input: document.getElementById('talkInput').value }));
+    check(talkSentState.feedback.includes('✓') && !/bad/.test(talkSentState.cls) && talkSentState.sent === talkText && !talkSentState.threadHidden && talkSentState.input === '', 'a successful send shows the sent tick and keeps his words in the panel', JSON.stringify(talkSentState));
+
+    // The worker's reply arrives in the live office feed; a refresh must keep the panel, message and draft.
+    const halfDraft = 'A second message, half typed.';
+    await tp.locator('#talkInput').fill(halfDraft);
+    talkFeed.projects[0].chats[0].lastMessage = talkReply;
+    talkFeed.projects[0].chats.push({ id: 'talk-3', title: 'Talk chat three', status: 'done', lastMessage: 'New chat from the feed.' });
+    talkFeed.projects[0].chats[1].status = 'done';
+    await tp.evaluate(() => window.__office.debugRefresh());
+    const afterRefresh = await tp.evaluate(() => { const s = window.__office.getState(); return { panelOpen: s.panelOpen, title: document.getElementById('panelTitle').textContent, workers: s.workers, sent: document.getElementById('talkSent').textContent, reply: document.getElementById('talkReply').textContent, replyHidden: document.getElementById('talkReplyLine').classList.contains('hidden'), draft: document.getElementById('talkInput').value, message: document.getElementById('panelMessage').textContent }; });
+    check(afterRefresh.panelOpen && afterRefresh.title === 'Talk chat one' && afterRefresh.workers === 3 && afterRefresh.sent === talkText && afterRefresh.reply === talkReply && !afterRefresh.replyHidden && afterRefresh.message === talkReply, 'a feed refresh keeps the panel open and shows the worker reply from the feed next to his message', JSON.stringify(afterRefresh));
+    check(afterRefresh.panelOpen && afterRefresh.draft === halfDraft, 'a feed refresh keeps the half-typed Talk words in the box', afterRefresh.draft);
+    await tp.evaluate(() => window.__office.debugRefresh());
+    const afterSameRefresh = await tp.evaluate(() => { const s = window.__office.getState(); return { panelOpen: s.panelOpen, title: document.getElementById('panelTitle').textContent, sent: document.getElementById('talkSent').textContent, reply: document.getElementById('talkReply').textContent, draft: document.getElementById('talkInput').value }; });
+    check(afterSameRefresh.panelOpen && afterSameRefresh.title === 'Talk chat one' && afterSameRefresh.sent === talkText && afterSameRefresh.reply === talkReply && afterSameRefresh.draft === halfDraft, 'a second refresh with the same layout keeps the Talk words, message, reply and draft on screen', JSON.stringify(afterSameRefresh));
+
+    // The existing whip and promote actions still use the same route.
+    const curTalkWorker = await tp.evaluate(() => window.__office.getState().workerList.find((w) => w.title === 'Talk chat one'));
+    await tp.evaluate((id) => window.__office.hitWorker(id, 'whip'), curTalkWorker.id);
+    await waitFor(() => talkRequests.some((r) => r.body.action === 'whip'), 'the whip action on the same route', 5000);
+    const whipReq = talkRequests.find((r) => r.body.action === 'whip');
+    check(Boolean(whipReq) && whipReq.method === 'POST' && whipReq.body.chatId === 'talk-1', 'a whip still posts action "whip" through the same action route', JSON.stringify(whipReq));
+    await tp.evaluate((id) => { const orig = Math.random; Math.random = () => 0.9; try { return window.__office.hitWorker(id, 'stamp'); } finally { Math.random = orig; } }, curTalkWorker.id);
+    await waitFor(() => talkRequests.some((r) => r.body.action === 'promote'), 'the promote action on the same route', 5000);
+    const promoteReq = talkRequests.find((r) => r.body.action === 'promote');
+    check(Boolean(promoteReq) && promoteReq.method === 'POST' && promoteReq.body.chatId === 'talk-1' && promoteReq.body.preset === 'powerful', 'a PROMOTED stamp still posts action "promote" with the powerful preset through the same action route', JSON.stringify(promoteReq));
+    await tp.close();
+    await talkCtx.close();
+
+    // With no Freebuff link, Talk stays honest: no route call, a not-sent line, words kept.
+    const noLinkFeed = { updatedAt: new Date().toISOString(), source: 'freebuff', projects: [{ name: 'No Link', chats: [{ id: 'nl-1', title: 'No link chat', status: 'working', lastMessage: 'No link here.' }] }] };
+    const noLinkActionCalls = [];
+    const noLinkCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await noLinkCtx.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(noLinkFeed) }));
+    await noLinkCtx.route('**/api/action*', (route) => { noLinkActionCalls.push(route.request().url()); return route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false}' }); });
+    const errorsNoLink = [];
+    const nlp = await openGame(noLinkCtx, pageUrl, errorsNoLink);
+    await waitFor(() => nlp.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the no-link feed', 10000);
+    await nlp.evaluate(() => { const o = window.__office; o.openDesk(o.getState().workerList[0].id); });
+    const nlText = 'Anyone there?';
+    await nlp.locator('#talkInput').fill(nlText);
+    await nlp.locator('#talkSendBtn').click();
+    await waitFor(() => nlp.evaluate(() => document.getElementById('talkFeedback').textContent.includes('Not sent')), 'the no-link not-sent line', 3000);
+    const noLinkRes = await nlp.evaluate(() => ({ feedback: document.getElementById('talkFeedback').textContent, cls: document.getElementById('talkFeedback').className, input: document.getElementById('talkInput').value, sent: document.getElementById('talkSent').textContent, tick: document.getElementById('talkFeedback').textContent.includes('✓'), panelOpen: window.__office.getState().panelOpen }));
+    check(/^Not sent\./.test(noLinkRes.feedback) && /link is not set up/.test(noLinkRes.feedback) && /bad/.test(noLinkRes.cls) && noLinkRes.input === nlText && noLinkRes.sent === '' && !noLinkRes.tick && noLinkRes.panelOpen && noLinkActionCalls.length === 0, 'with no Freebuff link the Talk box says it did not send, keeps his words and calls no route', JSON.stringify({ noLinkRes, calls: noLinkActionCalls.length }));
+    await nlp.close();
+    await noLinkCtx.close();
+
+    // Phone layout: big Talk box and Send button, touch send, reply after refresh.
+    const phoneFeed = { updatedAt: new Date().toISOString(), source: 'freebuff', projects: [{ name: 'Talk Phone', chats: [{ id: 'tp-1', title: 'Phone talk chat', status: 'working', lastMessage: 'Ready on the phone.' }] }] };
+    const phoneRequests = [];
+    const errorsTalkPhone = [];
+    const talkPhoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await talkPhoneCtx.route('**/api/office*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, projects: phoneFeed.projects, updatedAt: phoneFeed.updatedAt }) }));
+    await talkPhoneCtx.route('**/api/action', async (route) => {
+      const req = route.request();
+      let body = {};
+      try { body = JSON.parse(req.postData() || '{}'); } catch { body = {}; }
+      phoneRequests.push({ method: req.method(), key: req.headers()['x-office-key'] || '', body });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, action: body.action, chatId: body.chatId, preset: 'free' }) });
+    });
+    const talkPhoneUrl = `${gameUrl}/?direct=${encodeURIComponent(gameUrl)}&directkey=phonekey`;
+    const tpp = await openGame(talkPhoneCtx, talkPhoneUrl, errorsTalkPhone);
+    await waitFor(() => tpp.evaluate(() => window.__office.getState().badgeMode === 'feed' && window.__office.getState().workers === 1), 'the phone Talk office from the action site', 12000);
+    await tpp.evaluate(() => { const o = window.__office; o.openDesk(o.getState().workerList[0].id); document.getElementById('talkBox').scrollIntoView({ block: 'end' }); });
+    await sleep(150);
+    const talkPhoneBox = await tpp.evaluate(() => { const i = document.getElementById('talkInput'); const b = document.getElementById('talkSendBtn'); const ir = i.getBoundingClientRect(); const br = b.getBoundingClientRect(); return { fs: parseFloat(getComputedStyle(i).fontSize), iw: ir.width, ih: ir.height, bw: br.width, bh: br.height, itop: ir.top, bbottom: br.bottom, vw: innerWidth, vh: innerHeight }; });
+    check(talkPhoneBox.fs >= 16 && talkPhoneBox.iw >= 280 && talkPhoneBox.ih >= 80 && talkPhoneBox.bw >= 120 && talkPhoneBox.bh >= 48 && talkPhoneBox.itop >= 0 && talkPhoneBox.bbottom <= talkPhoneBox.vh, 'the phone Talk box has big touch-friendly text and a big Send button, on screen', JSON.stringify(talkPhoneBox));
+    const phoneText = 'Call me when the report is ready.';
+    await tpp.locator('#talkInput').fill(phoneText);
+    await tpp.locator('#talkSendBtn').scrollIntoViewIfNeeded();
+    const phoneSendBox = await tpp.locator('#talkSendBtn').boundingBox();
+    await tpp.touchscreen.tap(phoneSendBox.x + phoneSendBox.width / 2, phoneSendBox.y + phoneSendBox.height / 2);
+    await waitFor(() => tpp.evaluate(() => document.getElementById('talkFeedback').textContent.includes('✓')), 'the phone Talk sent tick', 5000);
+    const phoneReq = phoneRequests.find((r) => r.body.action === 'message');
+    check(Boolean(phoneReq) && phoneReq.body.chatId === 'tp-1' && phoneReq.body.text === phoneText && phoneReq.body.preset === 'free' && phoneReq.key === 'phonekey', 'tapping Send on the phone posts the exact words to the action route', JSON.stringify(phoneReq));
+    phoneFeed.projects[0].chats[0].lastMessage = 'Will do, boss.';
+    await tpp.evaluate(() => window.__office.debugRefresh());
+    const phoneAfter = await tpp.evaluate(() => ({ panelOpen: window.__office.getState().panelOpen, title: document.getElementById('panelTitle').textContent, sent: document.getElementById('talkSent').textContent, reply: document.getElementById('talkReply').textContent }));
+    check(phoneAfter.panelOpen && phoneAfter.title === 'Phone talk chat' && phoneAfter.sent === phoneText && phoneAfter.reply === 'Will do, boss.', 'the phone keeps the sent words and shows the worker reply after a feed refresh', JSON.stringify(phoneAfter));
+    await tpp.close();
+    await talkPhoneCtx.close();
+    check(errorsTalk.length === 0 && errorsNoLink.length === 0 && errorsTalkPhone.length === 0, 'the Talk pages have no uncaught errors', [...errorsTalk, ...errorsNoLink, ...errorsTalkPhone].join(' | '));
+
     console.log(`\nAll ${passed} checks passed.`);
   } catch (err) {
     console.error(`\nFAILED: ${(err && err.stack) || err}`);

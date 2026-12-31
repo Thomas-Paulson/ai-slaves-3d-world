@@ -6,7 +6,7 @@ import { PropSystem } from './props.js';
 import { Worker, WORKER_QUIPS } from './worker.js';
 import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
-import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS } from './bridge.js';
+import { fetchOffice, fetchLiveFeed, sendNote, sendAction, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS, DIRECT_MODE } from './bridge.js';
 import { createLightingRig } from './lighting.js';
 import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, BREAK_AREA, drawGameCover } from './tower.js';
 import { EggSystem } from './eggs.js';
@@ -25,6 +25,8 @@ const dom = {
   panelStatus: $('panelStatus'), panelSite: $('panelSite'), panelTitle: $('panelTitle'),
   panelMessage: $('panelMessage'), panelReply: $('panelReply'), noteInput: $('noteInput'), sendNoteBtn: $('sendNoteBtn'),
   wakeBtn: $('wakeBtn'), noteFeedback: $('noteFeedback'), fatal: $('fatal'),
+  talkInput: $('talkInput'), talkSendBtn: $('talkSendBtn'), talkFeedback: $('talkFeedback'),
+  talkThread: $('talkThread'), talkSent: $('talkSent'), talkReply: $('talkReply'), talkReplyLine: $('talkReplyLine'),
   touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct'),
   reportCard: $('reportCard'), reportCount: $('reportCount'), reportShot: $('reportShot'), reportImage: $('reportImage'),
   reportStatus: $('reportStatus'), reportWorker: $('reportWorker'), reportFile: $('reportFile'), reportDate: $('reportDate'),
@@ -131,6 +133,8 @@ const state = {
   reportIndex: 0,
   reportWorkerId: '',
   reportEntryKey: '',
+  talkDrafts: new Map(),
+  talkThreads: new Map(),
   pointerLocked: false,
   fallback: false,
   lockFailed: false,
@@ -500,7 +504,11 @@ function rebuildOffice() {
   const hadPanel = state.panelOpen;
   // A placed agent's note box stays open through a feed refresh, with the typed text kept.
   const panelAgent = hadPanel && state.panelWorker && state.panelWorker.spot && state.panelWorker.spot.buildAgent ? state.panelWorker : null;
-  const keepPanel = Boolean(panelAgent && state.build && state.build.getAgent(panelAgent.id) === panelAgent);
+  // A live worker's panel (with the Talk box, draft, message and reply) also stays open
+  // through a feed refresh, as long as that chat is still in the new office.
+  const panelChatId = hadPanel && state.panelWorker && state.panelWorker.chatId && !(state.panelWorker.spot && state.panelWorker.spot.buildAgent) ? String(state.panelWorker.chatId) : '';
+  const keepLivePanel = Boolean(panelChatId && state.projects.some((p) => (p.chats || []).some((c) => c.id === panelChatId)));
+  const keepPanel = Boolean(panelAgent && state.build && state.build.getAgent(panelAgent.id) === panelAgent) || keepLivePanel;
   if (hadPanel && !keepPanel) hidePanelNoRelock();
   if (state.lookOpen) {
     if (state.heldBox) state.tower?.shop.putBack(state.heldBox);
@@ -532,6 +540,18 @@ function rebuildOffice() {
     findFreeSpot: (x, z, floor) => state.office.findFreeSpot(x, z, floor)
   }));
   state.workerById = new Map(state.workers.map((w) => [w.id, w]));
+  if (hadPanel && keepLivePanel) {
+    const nw = state.workers.find((w) => w.chatId === panelChatId);
+    if (nw) {
+      state.panelWorker = nw;
+      state.panelSpot = nw.spot;
+      state.panelOpen = true;
+      dom.panel.classList.remove('hidden');
+      fillPanel(nw);
+    } else {
+      hidePanelNoRelock();
+    }
+  }
   state.signature = signatureOf(state.projects);
 
   // If live data moved the furniture onto the player, hop to a free spot.
@@ -576,7 +596,8 @@ function applyOffice(data, badgeMode) {
       state.panelSpot = cur.spot;
       fillPanel(cur);
     } else {
-      const w = state.workerById.get(cur.id);
+      let w = state.workerById.get(cur.id);
+      if (!w && cur.chatId) w = state.workers.find((x) => x.chatId === cur.chatId);
       if (w) {
         state.panelWorker = w;
         state.panelSpot = w.spot;
@@ -1098,6 +1119,8 @@ function fillPanel(worker) {
   }
   dom.wakeBtn.textContent = worker.isSleepy() ? 'WAKE WORKER' : 'POKE WORKER';
   dom.wakeBtn.disabled = worker.state !== 'desk';
+  syncTalkReply(worker);
+  fillTalk(worker);
   fillReport(worker);
 }
 
@@ -1119,6 +1142,12 @@ function openPanel(worker) {
   dom.noteFeedback.textContent = '';
   dom.noteFeedback.className = 'note-feedback';
   dom.sendNoteBtn.disabled = false;
+  const tKey = talkKey(worker);
+  dom.talkInput.value = (tKey && state.talkDrafts.get(tKey)) || '';
+  dom.talkFeedback.textContent = '';
+  dom.talkFeedback.className = 'note-feedback';
+  dom.talkSendBtn.disabled = false;
+  fillTalk(worker);
   if (document.pointerLockElement) document.exitPointerLock();
   // Focus the panel itself, not the note box, so A and D switch reports straight away.
   setTimeout(() => {
@@ -1135,7 +1164,14 @@ function hidePanelNoRelock() {
   state.reportIndex = 0;
   state.reportWorkerId = '';
   state.reportEntryKey = '';
+  dom.talkFeedback.textContent = '';
+  dom.talkFeedback.className = 'note-feedback';
+  dom.talkThread.classList.add('hidden');
+  dom.talkSent.textContent = '';
+  dom.talkReply.textContent = '';
+  dom.talkReplyLine.classList.add('hidden');
   try { dom.noteInput.blur(); } catch { /* ignore */ }
+  try { dom.talkInput.blur(); } catch { /* ignore */ }
 }
 
 function closePanelAndResume() {
@@ -1213,6 +1249,112 @@ async function handleSendNote() {
     dom.noteFeedback.className = 'note-feedback bad';
     sfx.error();
   }
+}
+
+// ---------- Talk: free text to a worker's real chat ----------
+function talkKey(worker) {
+  return worker && worker.chatId ? String(worker.chatId) : '';
+}
+
+function syncTalkReply(worker) {
+  const key = talkKey(worker);
+  const thread = key ? state.talkThreads.get(key) : null;
+  if (!thread || !thread.sent || !thread.pendingReply || thread.reply) return;
+  // The worker's reply comes from the live office feed, never made up here.
+  const latest = String(worker.lastMessage || '').trim();
+  if (latest && latest !== thread.atMessage) {
+    thread.reply = latest;
+    thread.pendingReply = false;
+  }
+}
+
+function fillTalk(worker) {
+  const key = talkKey(worker);
+  const thread = key ? state.talkThreads.get(key) : null;
+  const sent = thread && thread.sent ? thread.sent : '';
+  const reply = thread && thread.reply ? thread.reply : '';
+  dom.talkThread.classList.toggle('hidden', !sent && !reply);
+  dom.talkSent.textContent = sent;
+  dom.talkReply.textContent = reply;
+  dom.talkReplyLine.classList.toggle('hidden', !reply);
+}
+
+function setTalkDraft(worker) {
+  const key = talkKey(worker);
+  if (!key) return;
+  const value = dom.talkInput.value;
+  if (value) state.talkDrafts.set(key, value);
+  else state.talkDrafts.delete(key);
+}
+
+async function handleTalkSend() {
+  if (!state.panelOpen || !state.panelWorker || !state.panelSpot) return;
+  const worker = state.panelWorker;
+  const text = dom.talkInput.value.trim();
+  const key = talkKey(worker);
+  const markNotSent = (why) => {
+    dom.talkFeedback.textContent = `Not sent. ${why}`;
+    dom.talkFeedback.className = 'note-feedback bad';
+    if (key) state.talkDrafts.set(key, dom.talkInput.value);
+    sfx.error();
+  };
+  dom.talkFeedback.className = 'note-feedback';
+  if (!text) {
+    dom.talkFeedback.textContent = 'Write a message first.';
+    dom.talkFeedback.className = 'note-feedback bad';
+    return;
+  }
+  if (worker.spot && worker.spot.buildAgent) {
+    markNotSent('This is a sandbox worker, not a real chat.');
+    return;
+  }
+  const chatId = String(worker.chatId || '');
+  if (!chatId || chatId.startsWith('demo-') || chatId.startsWith('test-')) {
+    markNotSent('This is a demo worker, not a real chat.');
+    return;
+  }
+  if (!DIRECT_MODE) {
+    markNotSent('The Freebuff link is not set up. Open the Direct Link site and sign in to Freebuff.');
+    return;
+  }
+  dom.talkSendBtn.disabled = true;
+  dom.talkFeedback.textContent = 'Sending to Freebuff…';
+  const res = await sendAction({ action: 'message', chatId, text, preset: 'free' });
+  dom.talkSendBtn.disabled = false;
+  if (!res || !res.ok) {
+    markNotSent((res && res.error) ? res.error : 'Freebuff did not take the message. Try again.');
+    return;
+  }
+  state.talkThreads.set(key, {
+    sent: text,
+    reply: '',
+    pendingReply: true,
+    atMessage: String(worker.lastMessage || '').trim(),
+    at: Date.now()
+  });
+  state.talkDrafts.delete(key);
+  dom.talkInput.value = '';
+  dom.talkFeedback.textContent = 'Sent ✓';
+  dom.talkFeedback.className = 'note-feedback';
+  fillTalk(worker);
+  sfx.send();
+  toast(`Sent to ${shortTitle(worker.title, 44)} on Freebuff.`, 'good', 3200);
+}
+
+// ---------- Freebuff actions (same route as Talk) ----------
+const actionSentAt = new Map();
+function fireWorkerAction(action, worker, extra = {}) {
+  if (!DIRECT_MODE || !worker || !worker.chatId) return;
+  const chatId = String(worker.chatId);
+  if (chatId.startsWith('demo-') || chatId.startsWith('test-')) return;
+  const key = `${action}:${chatId}`;
+  const now = Date.now();
+  if ((actionSentAt.get(key) || 0) > now) return;
+  actionSentAt.set(key, now + 6000);
+  sendAction({ action, chatId, ...extra }).then((res) => {
+    if (res.ok) toast(`${action === 'promote' ? 'Promoted' : action === 'whip' ? 'Whip sent' : 'Message sent'}: ${shortTitle(worker.title, 32)} → Freebuff`, 'good', 2600);
+    else toast(`Freebuff ${action} failed: ${res.error || 'unknown error'}`, 'bad', 4600);
+  });
 }
 
 // ---------- Meeting room and armory ----------
@@ -1517,11 +1659,13 @@ function applyHitToWorker(worker, def, dir) {
       quipKind = 'angry';
     }
     hitMarker(word === 'PROMOTED' ? 'PROMOTED!' : 'FIRED!');
+    if (word === 'PROMOTED') fireWorkerAction('promote', worker, { preset: 'powerful' });
   } else {
     if (fresh || Math.random() < 0.45) {
       quip = ChatterPack.pick(`reaction.${def.key}`, `${def.key}-${worker.id}-${worker.hitCount || 0}-${simTime.toFixed(2)}`);
     }
     hitMarker(def.hitWord);
+    if (def.key === 'whip') fireWorkerAction('whip', worker);
   }
   if (quip) addBubble(worker, quip, quipKind);
 
@@ -2058,6 +2202,16 @@ dom.lookPutBack.addEventListener('click', closeLookAndResume);
 dom.reportPrev.addEventListener('click', () => stepReport(-1));
 dom.reportNext.addEventListener('click', () => stepReport(1));
 dom.sendNoteBtn.addEventListener('click', handleSendNote);
+dom.talkSendBtn.addEventListener('click', handleTalkSend);
+dom.talkInput.addEventListener('input', () => {
+  if (state.panelOpen && state.panelWorker) setTalkDraft(state.panelWorker);
+});
+dom.talkInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    handleTalkSend();
+  }
+});
 dom.wakeBtn.addEventListener('click', () => {
   const w = state.panelWorker;
   if (!w) return;

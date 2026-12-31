@@ -35,6 +35,14 @@ Walk up to a desk and press `E`. The desk panel opens. Type a short note and pre
 
 A note is delivered only when that exact chat is open and its message box is empty. The userscript never overwrites a draft. While a note waits, a small **OFFICE NOTE WAITING** badge shows in the bottom-right corner of the AI page. Demo notes go nowhere.
 
+### Talk to a worker (free text, free model)
+
+At the bottom of the desk panel is **Talk to this worker (free model)**: a text box and a **SEND** button. Type any words and press **SEND** (or `Ctrl+Enter`). The game posts `{ action: "message", chatId, text, preset: "free" }` to the Direct Link action route (`POST /api/action`), the same route the whip uses (`action: "whip"`) and the PROMOTED stamp uses (`action: "promote"`, preset `powerful`). Direct Link is on when the game is served by the Direct Link site (`.freebuff.site`), or once with `?direct=https://your-site.freebuff.site&directkey=OFFICE_KEY` (the game remembers both values).
+
+- The send only works with the Direct Link site, the office key and a connected Freebuff sign-in. If anything is missing (no link, no sign-in, the link is down), the panel shows a plain **Not sent.** line with the reason, keeps the words in the box, and shows no sent tick. A **Sent ✓** tick appears only when the route really returned success.
+- The panel keeps your sent words under **You:**. The worker's reply is shown under **Worker:** when the live office feed brings it; the game never makes up a reply.
+- Your typed message, the sent words and the reply stay on screen when the 30 second feed refresh rebuilds the office, as long as that chat is still there.
+
 ### Ground floor: corridor signs, game launcher and Game Shop
 
 - **Corridor signs**: five chunky arrow boards stand along the Operations corridor. They point to the three ground-floor game rooms (**Operations West**, **Operations East** and the **Entrance Wing**) and, by the lift, to the **Lobby · Reception · Meeting Room** (floor 2) and the **Break Area · Break Room · Armory** (floor 3).
@@ -180,7 +188,7 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **445 items**, including:
+`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **460 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
 - the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
@@ -200,6 +208,7 @@ npm test
 - the Meeting Room's five buttons (Progress, Blockers, Code review, Challenge, Praise) each posting their label to the selected worker's chat through `/notes`, and the same buttons explaining they are read-only in the live feed;
 - the Armory's bat and gun coming off the wall with `E`, the bat hit making the worker say "Ow! I'm calling human resources!" and then "Buddy, I am HR." in order, and a gun hit getting a reaction line;
 - a note typed at a desk reaching `/notes` for the right chat, and `/note-result` marking it failed then sent;
+- Talk: the worker panel has a Talk box and **SEND** on desktop and phone (big touch sizes on the phone); pressing Send posts the exact typed words to `POST /api/action` with `action: "message"`, the chat id and `preset: "free"`, and carries the office key; a failed send shows the **Not sent.** line, keeps the words and shows no tick; a successful send shows **Sent ✓**; the worker's reply from the feed is shown under **Worker:**; the panel, typed draft, sent words and reply survive a feed refresh (with a changed layout and with the same layout); a whip and a PROMOTED stamp still post `whip` and `promote` through the same route; with no link, Talk calls no route and says it did not send;
 - the userscript parsing and starting without errors, with one `ADAPTERS` object at the top;
 - the game checks: tools, ragdolls, lift, phones, golden eggs, touch controls at phone sizes.
 
@@ -213,7 +222,7 @@ The first time, run `npx playwright install chromium` if the browser is missing.
 | `server.mjs` | Static game server on port 3000. |
 | `bridge.mjs` | Local bridge on port 7777 with the routes above and the status page. |
 | `live/freebuff.json` | Live Freebuff chat state, refreshed by Buffy on every wake. The game reads it from the site. |
-| `src/bridge.js` | Game side: reads the live feed every 30 seconds, polls the bridge `/state` every second, posts `/note`, holds the demo office. |
+| `src/bridge.js` | Game side: reads the live feed every 30 seconds (or `/api/office` from the Direct Link site), polls the bridge `/state` every second, posts `/note`, sends Direct Link actions (`sendAction`: whip, promote, message) to `/api/action`, holds the demo office. |
 | `src/reports.js` | Worker names and jobs for the desk signs, report data from each chat, the report picture and report date/status helpers. |
 | `src/main.js` | Game loop, input, tools, desk panel, meeting buttons, armory pickups, launcher screen, Game Shop look card, build mode hooks, badge. |
 | `src/build.js` | Build mode (`BuildMode`, `BUILD_ITEMS`, `BUILD_STORAGE_KEY`): the sandbox tray, item meshes, placing, selecting, moving, turning, binning, sandbox agent workers, saving/loading/reset in browser storage, tray UI and the `window.__office.build` inspection API. |
