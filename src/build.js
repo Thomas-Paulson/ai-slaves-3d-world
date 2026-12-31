@@ -17,6 +17,9 @@ export const BUILD_ITEMS = [
 
 const INK = '#1f2340';
 const TURN_STEP = Math.PI / 4;
+export const BUILD_STORAGE_KEY = 'aiSlaves3d.build.v1';
+const FLOOR_MIN = 0;
+const FLOOR_MAX = 2;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 const lambertCache = new Map();
@@ -174,6 +177,7 @@ export class BuildMode {
     this.serial = 0;
     this.agentSerial = 0;
     this.clock = 0;
+    this.loading = false;
 
     this.root = new THREE.Group();
     this.root.name = 'build-mode';
@@ -227,6 +231,7 @@ export class BuildMode {
     const d = this.dom;
     const on = (el, fn) => { if (el) el.addEventListener('click', (e) => { e.preventDefault(); fn(); }); };
     on(d.close, () => this.requestClose());
+    on(d.reset, () => this.requestReset());
     on(d.move, () => this.toggleMoveMode());
     on(d.turnL, () => this.turnSelected(-1));
     on(d.turnR, () => this.turnSelected(1));
@@ -398,10 +403,11 @@ export class BuildMode {
   place(kind, x, z, opts = {}) {
     const def = BUILD_ITEMS.find((i) => i.kind === kind);
     if (!def) return null;
-    const floor = opts.floor ?? this.getFloor();
+    const floor = clamp(Math.round(Number(opts.floor ?? this.getFloor()) || 0), FLOOR_MIN, FLOOR_MAX);
     const b = boundsFor(floor);
     const px = clamp(Number(x) || 0, b.minX, b.maxX);
     const pz = clamp(Number(z) || 0, b.minZ, b.maxZ);
+    const rot = (((Number(opts.rot) || 0) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
     this.serial++;
     const id = `${kind}-${this.serial}`;
     const item = {
@@ -411,7 +417,7 @@ export class BuildMode {
       floor,
       x: px,
       z: pz,
-      rot: 0,
+      rot,
       group: null,
       worker: null,
       glowMat: null,
@@ -423,12 +429,15 @@ export class BuildMode {
     if (kind === 'agent') {
       this.agentSerial++;
       const name = `Agent ${this.agentSerial}`;
-      const worker = this.makeAgent(id, name, floor, px, pz, 0);
+      const worker = this.makeAgent(id, name, floor, px, pz, rot);
       item.worker = worker;
       item.label = 'Agent Worker';
       item.ringRx = 0.56;
       item.ringRz = 0.56;
       worker.root.userData.buildItemId = id;
+      if (opts.name !== undefined) this.applyAgentName(item, opts.name);
+      if (Number.isFinite(Number(opts.deskX))) worker.spot.deskX = Number(opts.deskX);
+      if (Number.isFinite(Number(opts.deskZ))) worker.spot.deskZ = Number(opts.deskZ);
       this.agents.set(worker.id, worker);
     } else {
       const made = this.makeMesh(kind);
@@ -438,6 +447,7 @@ export class BuildMode {
       item.glowMat = made.glowMat;
       item.glowBase = made.glowBase;
       item.group.userData.buildItemId = id;
+      item.group.rotation.y = rot;
       item.group.position.set(px, this.groundY(floor, px, pz), pz);
       item.group.visible = floor === this.getFloor();
       this.root.add(item.group);
@@ -445,7 +455,8 @@ export class BuildMode {
     this.items.push(item);
     this.byId.set(id, item);
     if (opts.select !== false) this.select(id, true);
-    if (this.sfx && this.sfx.send) this.sfx.send();
+    if (!opts.silent && this.sfx && this.sfx.send) this.sfx.send();
+    if (!this.loading) this.save();
     if (typeof this.onPlace === 'function') this.onPlace(item);
     return item;
   }
@@ -529,6 +540,7 @@ export class BuildMode {
     this.moveMode = false;
     this.updateRing();
     if (this.sfx && this.sfx.click) this.sfx.click();
+    this.save();
     this.refreshUi();
     return { x: px, z: pz };
   }
@@ -544,6 +556,7 @@ export class BuildMode {
       item.group.rotation.y = item.rot;
     }
     if (this.sfx && this.sfx.click) this.sfx.click();
+    this.save();
     return item.rot;
   }
 
@@ -568,16 +581,16 @@ export class BuildMode {
     if (typeof this.onBin === 'function') this.onBin(item);
     this.updateRing();
     if (this.sfx && this.sfx.click) this.sfx.click();
+    this.save();
     this.refreshUi();
     return { ok: true, id: item.id, kind: item.kind };
   }
 
-  renameSelected(newName) {
-    const item = this.selectedItem();
+  applyAgentName(item, newName) {
     const w = item && item.worker;
-    if (!w) return { ok: false, error: 'Select an agent worker first.' };
+    if (!w) return '';
     const name = String(newName ?? '').trim().replace(/\s+/g, ' ').slice(0, 24);
-    if (!name) return { ok: false, error: 'Type a name first.' };
+    if (!name) return '';
     if (name !== w.workerName) {
       w.workerName = name;
       w.title = name;
@@ -585,6 +598,16 @@ export class BuildMode {
       w.spot.workerName = name;
       w.spot.chat.title = name;
     }
+    return name;
+  }
+
+  renameSelected(newName) {
+    const item = this.selectedItem();
+    const w = item && item.worker;
+    if (!w) return { ok: false, error: 'Select an agent worker first.' };
+    const name = this.applyAgentName(item, newName);
+    if (!name) return { ok: false, error: 'Type a name first.' };
+    this.save();
     this.refreshUi();
     return { ok: true, id: w.id, name };
   }
@@ -712,8 +735,16 @@ export class BuildMode {
     for (const item of this.items) {
       if (item.group) item.group.visible = item.floor === floor;
     }
+    const sel = this.selectedItem();
+    if (sel && sel.floor !== floor) {
+      this.selectedId = '';
+      this.moveMode = false;
+      if (typeof this.onDeselect === 'function') this.onDeselect();
+    }
+    this.placeKind = '';
     this.syncAgents();
     this.updateRing();
+    if (this.openFlag) this.refreshUi();
   }
 
   syncAgents() {
@@ -805,6 +836,125 @@ export class BuildMode {
     }
   }
 
+  // ---------- Save, load and reset (browser storage) ----------
+  snapshot() {
+    return {
+      version: 1,
+      items: this.items.map((item) => {
+        const w = item.worker;
+        const out = {
+          kind: item.kind,
+          floor: item.floor,
+          x: Number(item.x.toFixed(4)),
+          z: Number(item.z.toFixed(4)),
+          rot: Number(item.rot.toFixed(5))
+        };
+        if (w) {
+          out.name = w.workerName;
+          out.deskX = Number((Number(w.spot.deskX) || item.x).toFixed(4));
+          out.deskZ = Number((Number(w.spot.deskZ) || item.z + 0.5).toFixed(4));
+        }
+        return out;
+      })
+    };
+  }
+
+  save() {
+    if (this.loading) return false;
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      localStorage.setItem(BUILD_STORAGE_KEY, JSON.stringify(this.snapshot()));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  saved() {
+    try {
+      if (typeof localStorage === 'undefined') return null;
+      const raw = localStorage.getItem(BUILD_STORAGE_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      return data && Array.isArray(data.items) ? data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  clearSaved() {
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(BUILD_STORAGE_KEY);
+    } catch { /* ignore */ }
+  }
+
+  // Load placed things and agents from the browser. Bad or old entries are skipped.
+  load() {
+    const data = this.saved();
+    if (!data) return 0;
+    this.loading = true;
+    let loaded = 0;
+    try {
+      for (const entry of data.items) {
+        if (!entry || typeof entry !== 'object') continue;
+        if (!BUILD_ITEMS.some((i) => i.kind === entry.kind)) continue;
+        const x = Number(entry.x);
+        const z = Number(entry.z);
+        if (!Number.isFinite(x) || !Number.isFinite(z)) continue;
+        const floor = clamp(Math.round(Number(entry.floor) || 0), FLOOR_MIN, FLOOR_MAX);
+        const rot = Number.isFinite(Number(entry.rot)) ? Number(entry.rot) : 0;
+        const item = this.place(entry.kind, x, z, {
+          floor, rot, name: entry.name, deskX: entry.deskX, deskZ: entry.deskZ, select: false, silent: true
+        });
+        if (item) loaded++;
+      }
+    } finally {
+      this.loading = false;
+    }
+    this.refreshUi();
+    return loaded;
+  }
+
+  // Remove every placed thing and agent, put the office back to how it started, and forget the save.
+  reset() {
+    for (const item of [...this.items]) {
+      if (item.worker) {
+        this.agents.delete(item.worker.id);
+        try { item.worker.dispose(); } catch { /* ignore */ }
+      } else if (item.group) {
+        this.root.remove(item.group);
+        item.group.traverse((obj) => {
+          if (obj.isMesh && obj.geometry) obj.geometry.dispose();
+        });
+        if (item.glowMat) item.glowMat.dispose();
+      }
+    }
+    this.items = [];
+    this.byId.clear();
+    this.selectedId = '';
+    this.moveMode = false;
+    this.placeKind = '';
+    this.serial = 0;
+    this.agentSerial = 0;
+    this.clearSaved();
+    if (typeof this.onReset === 'function') this.onReset();
+    this.updateRing();
+    this.refreshUi();
+    return { ok: true };
+  }
+
+  // Ask once before the reset clears anything.
+  requestReset() {
+    const message = 'Reset the office to how it started? This removes every thing and agent you placed.';
+    let ok = false;
+    if (typeof this.confirmReset === 'function') ok = Boolean(this.confirmReset(message));
+    else if (typeof window !== 'undefined' && typeof window.confirm === 'function') ok = window.confirm(message);
+    if (!ok) return false;
+    if (this.sfx && this.sfx.click) this.sfx.click();
+    this.reset();
+    return true;
+  }
+
   // ---------- Inspection ----------
   getAgent(id) {
     return this.agents.get(id) || null;
@@ -822,6 +972,9 @@ export class BuildMode {
       x: Number(item.x.toFixed(2)),
       z: Number(item.z.toFixed(2)),
       rot: Number(item.rot.toFixed(3)),
+      deskX: w ? Number((Number(w.spot.deskX) || item.x).toFixed(2)) : null,
+      deskZ: w ? Number((Number(w.spot.deskZ) || item.z + 0.5).toFixed(2)) : null,
+      visible: w ? (w.state === 'ragdoll' ? false : Boolean(w.root.visible)) : Boolean(item.group && item.group.visible),
       selected: item.id === this.selectedId,
       state: w ? w.state : ''
     };

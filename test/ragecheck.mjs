@@ -1646,6 +1646,72 @@ async function main() {
 
     const lobbyBuild = await bp.evaluate(() => { const o = window.__office; o.debugFloor(1); o.debugTeleport(0, 14, 0, 0); const before = o.build.items().length; const r = o.build.place('plant', 1.5, 10, { select: false }); o.step(0.05); const after = o.build.items(); return { floor: o.getState().floor, placedFloor: r.floor, item: after.find((i) => i.kind === 'plant' && i.floor === 1), before, count: after.length, workers: o.getState().workers, agents: o.build.agents().length, floor0: after.filter((i) => i.floor === 0).length }; });
     check(lobbyBuild.floor === 1 && lobbyBuild.placedFloor === 1 && lobbyBuild.item && lobbyBuild.count === lobbyBuild.before + 1 && lobbyBuild.floor0 === 6 && lobbyBuild.workers === buildBefore.workers && lobbyBuild.agents === 1, 'things placed on the lobby floor stay on that floor and desk worker counts stay the same', JSON.stringify(lobbyBuild));
+
+    // Floor 2 (Lobby): the tray opens where you stand and a tap places on that floor.
+    await bp.evaluate(() => { const o = window.__office; o.debugTeleport(0, 14, 0, 0); o.step(0.05); });
+    await bp.keyboard.press('b');
+    const f2Open = await bp.evaluate(() => { const o = window.__office; return { open: o.build.isOpen(), floor: o.getState().floor, trayHidden: document.getElementById('buildTray').classList.contains('hidden') }; });
+    check(f2Open.open && f2Open.floor === 1 && !f2Open.trayHidden, 'the build tray opens on floor 2 where you stand', JSON.stringify(f2Open));
+    await bp.click('.build-item[data-kind="chair"]');
+    const f2pt = await bp.evaluate(() => { const o = window.__office; o.debugLookAt(1.2, 7.6, 12); o.step(0.02); return o.build.projectFloor(1.2, 12); });
+    await bp.mouse.click(f2pt.x, f2pt.y);
+    const f2Placed = await bp.evaluate(() => { const o = window.__office; const i = o.build.info(); return { selected: i.selected, floor: o.getState().floor, count: i.count, open: i.open }; });
+    check(f2Placed.selected && f2Placed.selected.kind === 'chair' && f2Placed.selected.floor === 1 && f2Placed.open && f2Placed.count === lobbyBuild.count + 1, 'tapping the floor on floor 2 places the chair on floor 2', JSON.stringify(f2Placed));
+
+    await bp.keyboard.press('Escape');
+    const floor2Stay = await bp.evaluate(() => { const o = window.__office; const f1 = o.build.items().filter((i) => i.floor === 1); o.debugFloor(0); o.step(0.05); const down = { sel: o.build.info().selectedId, f1Visible: f1.every((i) => !o.build.items().find((x) => x.id === i.id).visible), f0Visible: o.build.items().filter((i) => i.floor === 0).every((i) => i.visible) }; o.debugFloor(1); o.step(0.05); return { floor: o.getState().floor, down, f1After: o.build.items().filter((i) => i.floor === 1).length, f1Before: f1.length }; });
+    check(floor2Stay.f1Before === 2 && floor2Stay.f1After === 2 && floor2Stay.down.sel === '' && floor2Stay.down.f1Visible && floor2Stay.down.f0Visible, 'floor 2 things stay on floor 2 when the lift goes down and back up', JSON.stringify(floor2Stay));
+
+    // Floor 3 (Break Room & Print): the tray opens there and a tap places on floor 3, while floor 2 things hide.
+    await bp.evaluate(() => { const o = window.__office; o.debugFloor(2); o.debugTeleport(0, 14, 0, 0); o.step(0.05); });
+    await bp.keyboard.press('b');
+    const f3Open = await bp.evaluate(() => { const o = window.__office; return { open: o.build.isOpen(), floor: o.getState().floor, trayHidden: document.getElementById('buildTray').classList.contains('hidden') }; });
+    await bp.click('.build-item[data-kind="pc"]');
+    const f3pt = await bp.evaluate(() => { const o = window.__office; o.debugLookAt(1.2, 15.0, 12); o.step(0.02); return o.build.projectFloor(1.2, 12); });
+    await bp.mouse.click(f3pt.x, f3pt.y);
+    const f3Placed = await bp.evaluate(() => { const o = window.__office; const i = o.build.info(); return { open: i.open, selected: i.selected, floor: o.getState().floor, floor1Hidden: o.build.items().filter((x) => x.floor === 1).every((x) => !x.visible) }; });
+    check(f3Open.open && f3Open.floor === 2 && !f3Open.trayHidden && f3Placed.selected && f3Placed.selected.kind === 'pc' && f3Placed.selected.floor === 2 && f3Placed.floor1Hidden, 'the tray opens on floor 3, the PC tower goes down on floor 3 and floor 2 things hide', JSON.stringify({ f3Open, f3Placed }));
+
+    // Save: every placed thing and agent is kept in the browser.
+    const beforeReload = await bp.evaluate(() => { const o = window.__office; return { items: o.build.items(), saved: o.build.saved(), key: o.build.storageKey(), workers: o.getState().workers }; });
+    const savedAgent = beforeReload.saved && beforeReload.saved.items.find((i) => i.kind === 'agent');
+    const savedFloors = beforeReload.saved ? [...new Set(beforeReload.saved.items.map((i) => i.floor))].sort().join(',') : '';
+    const saveSig = (list) => list.map((i) => `${i.kind}@${i.floor}:${i.x.toFixed(2)},${i.z.toFixed(2)}:${i.rot.toFixed(2)}:${i.name}`).sort().join('|');
+    const sameItems = (a, b) => a.length === b.length && a.every((x, i) => {
+      const y = b[i];
+      return Boolean(y) && y.kind === x.kind && y.floor === x.floor && y.name === x.name && Math.abs(y.x - x.x) < 0.02 && Math.abs(y.z - x.z) < 0.02 && Math.abs(y.rot - x.rot) < 0.02;
+    });
+    check(beforeReload.key === 'aiSlaves3d.build.v1' && beforeReload.saved && beforeReload.saved.version === 1 && beforeReload.saved.items.length === beforeReload.items.length && savedAgent && savedAgent.name === 'Terry' && Number.isFinite(savedAgent.deskX) && Number.isFinite(savedAgent.deskZ) && savedFloors === '0,1,2' && beforeReload.saved.items.some((i) => i.kind === 'chair' && i.floor === 1) && beforeReload.saved.items.some((i) => i.kind === 'pc' && i.floor === 2), 'the browser save keeps every placed thing and agent with its floor, spot, turn, name and desk', JSON.stringify({ key: beforeReload.key, count: beforeReload.saved && beforeReload.saved.items.length, agent: savedAgent, savedFloors }));
+
+    // Load: reload the page and get everything back.
+    await bp.reload({ waitUntil: 'domcontentloaded' });
+    await bp.waitForFunction(() => window.__office && window.__office.ready === true, null, { timeout: 30000 });
+    await waitFor(() => bp.evaluate(() => window.__office.getState().badgeMode === 'demo'), 'demo mode after build reload', 8000);
+    await bp.evaluate(() => window.__office.step(0.05));
+    const reloaded = await bp.evaluate(() => { const o = window.__office; return { items: o.build.items(), saved: o.build.saved(), agents: o.build.agents().length, workers: o.getState().workers, open: o.build.isOpen() }; });
+    const loadedAgent = reloaded.items.find((i) => i.kind === 'agent');
+    check(sameItems(reloaded.items, beforeReload.items) && reloaded.agents === 1 && reloaded.workers === beforeReload.workers && !reloaded.open && loadedAgent && loadedAgent.name === 'Terry' && loadedAgent.floor === savedAgent.floor, 'reloading the page loads back every saved thing and agent with its floor, spot, turn and name', JSON.stringify({ want: saveSig(beforeReload.items), got: saveSig(reloaded.items) }));
+    check(loadedAgent && Math.abs(loadedAgent.x - savedAgent.x) < 0.02 && Math.abs(loadedAgent.z - savedAgent.z) < 0.02 && Math.abs(loadedAgent.deskX - savedAgent.deskX) < 0.02 && Math.abs(loadedAgent.deskZ - savedAgent.deskZ) < 0.02 && Math.abs(loadedAgent.rot - savedAgent.rot) < 0.02, 'the reloaded agent keeps its name and the desk it sits at', JSON.stringify({ loaded: loadedAgent, saved: savedAgent }));
+
+    // Reset: a small button asks once, keeps things on Cancel, and clears everything on OK.
+    await bp.evaluate(() => { const o = window.__office; o.debugFallback(); o.debugTeleport(0, 22, 0, 0); o.step(0.05); });
+    await bp.keyboard.press('b');
+    const resetBtn = await bp.evaluate(() => { const o = window.__office; const r = document.getElementById('buildReset').getBoundingClientRect(); return { open: o.build.isOpen(), text: document.getElementById('buildReset').textContent.trim(), w: r.width, h: r.height }; });
+    check(resetBtn.open && resetBtn.text === 'RESET' && resetBtn.w > 20 && resetBtn.h >= 30, 'the build tray has a small RESET button', JSON.stringify(resetBtn));
+    let resetAskText = '';
+    bp.once('dialog', (d) => { resetAskText = d.message(); d.dismiss(); });
+    await bp.click('#buildReset');
+    const afterDismiss = await bp.evaluate(() => { const o = window.__office; const s = o.build.saved(); return { count: o.build.items().length, saved: s ? s.items.length : 0, open: o.build.isOpen(), agents: o.build.agents().length }; });
+    check(/Reset the office/.test(resetAskText) && afterDismiss.count === reloaded.items.length && afterDismiss.saved === reloaded.items.length && afterDismiss.agents === 1 && afterDismiss.open, 'RESET asks first, and Cancel keeps everything', JSON.stringify({ resetAskText, afterDismiss }));
+    let resetAsks = 0;
+    bp.once('dialog', (d) => { resetAsks++; d.accept(); });
+    await bp.click('#buildReset');
+    const afterReset = await bp.evaluate(() => { const o = window.__office; return { count: o.build.items().length, agents: o.build.agents().length, saved: o.build.saved(), open: o.build.isOpen(), selHidden: document.getElementById('buildSelection').classList.contains('hidden'), workers: o.getState().workers }; });
+    check(resetAsks === 1 && afterReset.count === 0 && afterReset.agents === 0 && afterReset.saved === null && afterReset.open && afterReset.selHidden && afterReset.workers === reloaded.workers, 'RESET asks once, clears every placed thing and agent, and keeps the tray open', JSON.stringify({ asks: resetAsks, afterReset }));
+    await bp.reload({ waitUntil: 'domcontentloaded' });
+    await bp.waitForFunction(() => window.__office && window.__office.ready === true, null, { timeout: 30000 });
+    const afterResetReload = await bp.evaluate(() => { const o = window.__office; return { count: o.build.items().length, agents: o.build.agents().length, saved: o.build.saved(), workers: o.getState().workers }; });
+    check(afterResetReload.count === 0 && afterResetReload.agents === 0 && afterResetReload.saved === null && afterResetReload.workers === reloaded.workers, 'after RESET, a reload starts with the office how it started', JSON.stringify(afterResetReload));
     check(errorsBuild.length === 0, 'desktop build page has no uncaught errors', errorsBuild.join(' | '));
     await bp.close();
     await buildCtx.close();
@@ -1676,6 +1742,8 @@ async function main() {
     check(pOpen.items.length === 7 && pOpen.items.every((it, i) => it.text === ['Chair', 'Desk', 'Plant', 'Box', 'PC Tower', 'Couch', 'Agent Worker'][i] && it.w >= 100 && it.h >= 56 && it.fs >= 15 && it.icon >= 40 && it.top >= 0 && it.bottom <= pOpen.vh && it.left >= 0 && it.right <= pOpen.vw), 'the phone tray shows seven big items with big labels, all on screen', JSON.stringify(pOpen.items.map((it) => ({ t: it.text, w: Math.round(it.w), h: Math.round(it.h), fs: it.fs, icon: Math.round(it.icon) }))));
     check(pOpen.close.text === 'DONE' && pOpen.close.w >= 80 && pOpen.close.h >= 48 && pOpen.close.top >= 0 && pOpen.close.bottom <= pOpen.vh, 'the phone tray has one big DONE button to close it', JSON.stringify(pOpen.close));
     check(pOpen.tray.scrollH <= pOpen.tray.clientH + 1 && pOpen.tray.top >= pOpen.vh * 0.4 && pOpen.tray.left >= 4 && pOpen.tray.right <= pOpen.vw - 4, 'the phone tray has no clutter or scrolling and leaves the top of the view clear', JSON.stringify(pOpen.tray));
+    const pReset = await pp.evaluate(() => { const r = document.getElementById('buildReset').getBoundingClientRect(); const d = document.getElementById('buildClose').getBoundingClientRect(); return { text: document.getElementById('buildReset').textContent.trim(), w: r.width, h: r.height, top: r.top, bottom: r.bottom, left: r.left, right: r.right, gap: d.left - r.right, vh: innerHeight, vw: innerWidth }; });
+    check(pReset.text === 'RESET' && pReset.h >= 44 && pReset.w >= 56 && pReset.top >= 0 && pReset.bottom <= pReset.vh && pReset.left >= 0 && pReset.right <= pReset.vw && pReset.gap >= 4, 'the phone tray has a small RESET button next to DONE', JSON.stringify(pReset));
     await tapSel('.build-item[data-kind="plant"]');
     const pFloorPt = await pp.evaluate(() => { const o = window.__office; o.step(0.05); return o.build.projectFloor(0, 16); });
     const plantTapClear = pFloorPt.y < pOpen.tray.top;

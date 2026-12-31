@@ -874,7 +874,24 @@ body.build-open #crosshair, body.build-open #hotbar, body.build-open #touchContr
   border-radius: 999px;
   padding: 4px 10px;
 }
-#buildTitle { margin: 0; font-size: 17px; font-weight: 900; letter-spacing: -0.2px; flex: 1 1 auto; }
+#buildTitle { margin: 0; font-size: 17px; font-weight: 900; letter-spacing: -0.2px; flex: 1 1 auto; min-width: 0; }
+.build-reset {
+  min-height: 34px;
+  padding: 4px 10px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-weight: 900;
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  box-shadow: 0 3px 0 var(--ink);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.build-reset:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
 /* While moving a selected thing the item grid folds away, so the floor stays easy to see and tap. */
 .build-tray.moving .build-items { display: none; }
 .build-tray.moving .build-selection { margin-top: 6px; }
@@ -982,7 +999,9 @@ body.build-open #crosshair, body.build-open #hotbar, body.build-open #touchContr
     max-height: calc(100vh - 16px);
   }
   .build-head { gap: 8px; }
-  #buildTitle { font-size: 15px; }
+  .build-badge { display: none; }
+  #buildTitle { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .build-reset { min-height: 44px; padding: 4px 12px; font-size: 12px; }
   .build-close { min-height: 52px; padding: 8px 20px; font-size: 16px; }
   .build-items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
   .build-item {
