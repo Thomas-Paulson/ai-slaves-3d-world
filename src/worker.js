@@ -76,6 +76,7 @@ function geometries() {
   G.armPivot = G.arm.clone().translate(0, -0.28, 0);
   G.leg = new THREE.CapsuleGeometry(0.12, 0.42, 4, 10);
   G.legPivot = G.leg.clone().translate(0, -0.33, 0);
+  G.cup = new THREE.CylinderGeometry(0.052, 0.042, 0.11, 10);
   G.ready = true;
   return G;
 }
@@ -180,6 +181,17 @@ export class Worker {
     this.armR = new THREE.Group();
     this.armR.add(makePart(g.armPivot, this.shirtMat));
     this.root.add(this.armR);
+
+    // A little coffee cup that appears in the right hand during a coffee break.
+    this.sipCup = new THREE.Mesh(g.cup, mat('#fffaf0'));
+    this.sipCup.position.set(0, -0.55, 0.04);
+    this.sipCup.rotation.x = 0.3;
+    this.sipCup.visible = false;
+    this.armR.add(this.sipCup);
+    this.sipAmount = 0;
+    this.typing = false;
+    this.sipCycle = 8.5 + (index % 3) * 1.0;
+    this.sipOffset = (index * 2.7) % this.sipCycle;
 
     this.legL = new THREE.Group();
     this.legL.add(makePart(g.legPivot, this.pantsMat));
@@ -288,9 +300,23 @@ export class Worker {
   }
 
   // ---------- Desk animation ----------
+  // A smooth 0..1..0 wave while this worker takes a sip of coffee, every 8.5 to 10.5 seconds.
+  sipWave(time) {
+    const cyc = ((time + this.sipOffset) % this.sipCycle + this.sipCycle) % this.sipCycle;
+    const dur = 1.7;
+    if (cyc >= dur) return 0;
+    return Math.sin((cyc / dur) * Math.PI);
+  }
+
   applyDeskPose(mood, time) {
     const t = time + this.phase;
     const poke = this.pokeT > 0 ? Math.sin((1 - this.pokeT / 0.38) * Math.PI) : 0;
+    const sip = this.state === 'desk' ? this.sipWave(time) : 0;
+    this.sipAmount = Number(sip.toFixed(3));
+    this.typing = mood === 'working' && this.state === 'desk' && sip < 0.05;
+    this.sipCup.visible = sip > 0.12;
+    // Sandbox agents placed in build mode stand upright instead of sitting at a desk.
+    const standing = Boolean(this.spot && this.spot.buildAgent && this.spot.standing);
     let torsoX = 0.07;
     let torsoZ = 0;
     let torsoY = 1.0;
@@ -305,11 +331,25 @@ export class Worker {
     let aLy = 1.24;
     let aRy = 1.24;
 
-    if (mood === 'working') {
+    if (standing) {
+      this.typing = false;
+      torsoX = 0.015;
+      torsoY = 1.0 + Math.sin(t * 1.8) * 0.008;
+      torsoZ = Math.sin(t * 1.1) * 0.025;
+      headX = Math.sin(t * 0.9) * 0.05;
+      headY = Math.sin(t * 0.55) * 0.36;
+      headYPos = 1.58 + Math.sin(t * 1.8) * 0.006;
+      aLx = 0.06 + Math.sin(t * 1.5) * 0.08;
+      aRx = 0.06 + Math.sin(t * 1.5 + Math.PI) * 0.08;
+      aLz = -0.14;
+      aRz = 0.14;
+      aLy = 1.24;
+      aRy = 1.24;
+    } else if (mood === 'working') {
       const sp = 13 + (this.index % 4);
-      aLx = -1.24 + Math.sin(t * sp) * 0.17;
-      aRx = -1.24 + Math.sin(t * sp + Math.PI) * 0.17;
-      headX = 0.07 + Math.sin(t * 3.2) * 0.035;
+      aLx = -1.24 + Math.sin(t * sp) * 0.2;
+      aRx = -1.24 + Math.sin(t * sp + Math.PI) * 0.2;
+      headX = 0.07 + Math.sin(t * 3.2) * 0.035 + Math.sin(t * sp * 0.5) * 0.018;
       headY = Math.sin(t * 1.25) * 0.08;
       torsoX = 0.07;
       torsoY = 1.0 + Math.abs(Math.sin(t * sp * 0.5)) * 0.009;
@@ -340,6 +380,20 @@ export class Worker {
       aRz = 0.36;
     }
 
+    // Gentle breathing for every mood, so nobody at a desk is ever fully still.
+    torsoY += Math.sin(t * 1.9) * 0.007;
+
+    // Coffee sip: the right arm lifts the cup to the mouth and the head tips back.
+    if (sip > 0) {
+      const s = sip;
+      aRx = aRx * (1 - s) + -2.44 * s;
+      aRz = aRz * (1 - s) + -0.5 * s;
+      aRy = aRy * (1 - s) + 1.3 * s;
+      headX = headX * (1 - s) + -0.16 * s;
+      headZ += 0.07 * s;
+      headYPos += 0.015 * s;
+    }
+
     // Little poke wiggle.
     headX -= poke * 0.28;
     torsoZ += poke * 0.1 * Math.sin(t * 22);
@@ -353,13 +407,16 @@ export class Worker {
     this.armL.rotation.set(aLx, 0, aLz);
     this.armR.position.set(0.31, aRy, 0.02);
     this.armR.rotation.set(aRx, 0, aRz);
-    this.legL.position.set(-0.13, 0.7, 0);
-    this.legL.rotation.set(-1.35, 0, 0);
-    this.legR.position.set(0.13, 0.7, 0);
-    this.legR.rotation.set(-1.35, 0, 0);
+    this.legL.position.set(-0.13, standing ? 0.68 : 0.7, 0);
+    this.legL.rotation.set(standing ? 0 : -1.35, 0, 0);
+    this.legR.position.set(0.13, standing ? 0.68 : 0.7, 0);
+    this.legR.rotation.set(standing ? 0 : -1.35, 0, 0);
   }
 
   applyReturnPose(time, hop) {
+    this.sipAmount = 0;
+    this.typing = false;
+    this.sipCup.visible = false;
     const swing = Math.sin(time * 14 + this.phase) * 0.55;
     this.torsoMesh.position.set(0, 1.0, 0);
     this.torsoMesh.rotation.set(0.05, 0, Math.sin(time * 14 + this.phase) * 0.04);
@@ -566,6 +623,9 @@ export class Worker {
       this.syncRagdoll();
       this.ragdollTimeLeft -= dt;
       this.spot.paperActive = false;
+      this.sipAmount = 0;
+      this.typing = false;
+      this.sipCup.visible = false;
       if (this.ragdollTimeLeft <= 0) this.startReturn();
       return;
     }

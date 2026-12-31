@@ -679,6 +679,34 @@ function buildBreakPrint(g, T, cols) {
   T.box(g, 0.18, 0.1, 0.18, -24.3, 0.84, 2.18, '#1db7b0', { r: 0.04 });
   cols.push({ minX: -24.8, maxX: -23.8, minZ: 2.1, maxZ: 3.1 });
 
+  // ---------- Break area lounge ----------
+  // A rug, a couch, a coffee table and a sign, between the break tables and the fridge.
+  const lounge = BREAK_AREA.couch;
+  T.plane(g, 5.2, 4.2, lounge.x, 0.027, lounge.z + 1.1, '#2c3b7c', { rx: -Math.PI / 2, receive: true });
+  T.plane(g, 4.6, 3.6, lounge.x, 0.031, lounge.z + 1.1, '#33427f', { rx: -Math.PI / 2, receive: true });
+  for (const gz of [lounge.z - 0.66, lounge.z + 2.86]) T.plane(g, 4.6, 0.12, lounge.x, 0.035, gz, T.basic('#ffd447'), { rx: -Math.PI / 2 });
+  for (const gx of [lounge.x - 2.24, lounge.x + 2.24]) T.plane(g, 0.12, 3.6, gx, 0.035, lounge.z + 1.1, T.basic('#ffd447'), { rx: -Math.PI / 2 });
+  const couchColor = '#2fb3aa';
+  const cushion = '#bdeee8';
+  const backZ = lounge.z - 0.85;
+  T.box(g, lounge.w, 0.48, 1.7, lounge.x, 0.42, lounge.z, couchColor, { r: 0.18, receive: true });
+  T.box(g, lounge.w, 1.0, 0.36, lounge.x, 1.0, backZ, couchColor, { r: 0.18, receive: true });
+  for (const ax of [-1.48, 1.48]) T.box(g, 0.36, 0.9, 1.7, lounge.x + ax, 0.76, lounge.z, couchColor, { r: 0.16, receive: true });
+  for (const dx of [-0.7, 0.7]) T.box(g, 1.2, 0.18, 1.25, lounge.x + dx, 0.76, lounge.z + 0.06, cushion, { r: 0.12, receive: true });
+  T.box(g, 0.55, 0.48, 0.18, lounge.x - 1.0, 0.98, backZ + 0.33, '#ffd447', { r: 0.12, rz: 0.14 });
+  T.box(g, 0.55, 0.48, 0.18, lounge.x + 1.0, 0.98, backZ + 0.33, '#fffaf0', { r: 0.12, rz: -0.14 });
+  cols.push({ minX: lounge.x - 1.75, maxX: lounge.x + 1.75, minZ: backZ - 0.2, maxZ: lounge.z + 0.88 });
+  // Low coffee table with a mug and a magazine.
+  const tableZ = lounge.z + 1.45;
+  T.box(g, 1.7, 0.1, 0.8, lounge.x, 0.54, tableZ, '#ffd447', { r: 0.08, receive: true });
+  for (const [lx, lz] of [[-0.7, -0.28], [0.7, -0.28], [-0.7, 0.28], [0.7, 0.28]]) T.cyl(g, 0.06, 0.06, 0.5, 8, lounge.x + lx, 0.25, tableZ + lz, '#7b4a2a');
+  T.cyl(g, 0.09, 0.08, 0.18, 10, lounge.x - 0.5, 0.68, tableZ + 0.05, '#fffaf0');
+  T.box(g, 0.5, 0.06, 0.34, lounge.x + 0.35, 0.62, tableZ - 0.02, '#4b8dff', { r: 0.03, rz: -0.1 });
+  cols.push({ minX: lounge.x - 0.95, maxX: lounge.x + 0.95, minZ: tableZ - 0.5, maxZ: tableZ + 0.5 });
+  const breakAreaSign = T.card({ bg: '#1b2452', accent: '#ffd447', kicker: 'BREAK AREA', title: 'SIT. SIP. STARE.', sub: 'COUCH  ·  VENDING MACHINE  ·  WATER COOLER' }, 960, 260);
+  T.box(g, 4.9, 1.35, 0.14, 5.32, 3.1, -14.0, '#19224f', { r: 0.08, cast: false, ry: Math.PI / 2 });
+  T.sign(g, 4.6, 1.08, 5.24, 3.1, -14.0, breakAreaSign, { ry: -Math.PI / 2 });
+
   // Break tables and chairs.
   const breakTable = (tx, tz, color) => {
     T.cyl(g, 1.25, 1.25, 0.1, 24, tx, 0.92, tz, color, { receive: true });
@@ -1527,6 +1555,15 @@ export const LAUNCHER = { floor: 0, x: 0, z: 15.7, buttonX: 2.75, buttonZ: 16.45
 // The small game shop on the front wall, right of the entrance poster.
 export const GAME_SHOP = { floor: 0, cx: 12.1, cz: 26.2, halfW: 3.3, halfD: 0.85 };
 
+// The lounge corner of the floor-3 break room: a couch next to the room's vending machine and water cooler.
+export const BREAK_AREA = {
+  floor: 2,
+  items: ['couch', 'vending machine', 'water cooler'],
+  couch: { x: -1.6, z: -14.2, w: 2.9, d: 0.95, faceZ: 1 },
+  vending: { x: -24.6, z: -11.0 },
+  cooler: { x: -24.3, z: 2.6 }
+};
+
 // Boxed games sold in the shop. Each box shows its name, a drawn cover and a price.
 export const SHOP_GAMES = [
   { id: 'slaves3d', name: 'AI Slaves 3D World', price: '$19.99', tagline: 'The office game you are already in. Now with more desks.', art: 'office', bg: '#24306b', accent: '#ffd447', ink: '#fffaf0' },
@@ -2073,6 +2110,13 @@ export function createOfficeTower({ scene, sfx = null }) {
     armory,
     launcher,
     shop,
+    breakArea: {
+      floor: BREAK_AREA.floor,
+      items: [...BREAK_AREA.items],
+      couch: { ...BREAK_AREA.couch },
+      vending: { ...BREAK_AREA.vending },
+      cooler: { ...BREAK_AREA.cooler }
+    },
     signs: CORRIDOR_SIGNS.map((s) => ({ ...s })),
     addCollider,
     collidesAt,

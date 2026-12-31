@@ -8,11 +8,12 @@ import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
 import { fetchOffice, fetchLiveFeed, sendNote, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS } from './bridge.js';
 import { createLightingRig } from './lighting.js';
-import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, drawGameCover } from './tower.js';
+import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, BREAK_AREA, drawGameCover } from './tower.js';
 import { EggSystem } from './eggs.js';
 import { PhoneSystem } from './phones.js';
 import { ChatterPack } from './chatter.js';
 import { reportsForChat, formatReportDate, drawReportPicture, reportStatusClass } from './reports.js';
+import { BuildMode, BUILD_ITEMS } from './build.js';
 
 const $ = (id) => document.getElementById(id);
 const dom = {
@@ -29,7 +30,12 @@ const dom = {
   reportStatus: $('reportStatus'), reportWorker: $('reportWorker'), reportFile: $('reportFile'), reportDate: $('reportDate'),
   reportSummary: $('reportSummary'), reportPrev: $('reportPrev'), reportNext: $('reportNext'),
   lookCard: $('lookCard'), lookClose: $('lookClose'), lookCover: $('lookCover'), lookName: $('lookName'),
-  lookPrice: $('lookPrice'), lookTagline: $('lookTagline'), lookPutBack: $('lookPutBack'), lookFeedback: $('lookFeedback')
+  lookPrice: $('lookPrice'), lookTagline: $('lookTagline'), lookPutBack: $('lookPutBack'), lookFeedback: $('lookFeedback'),
+  touchBuild: $('touchBuild'), buildTray: $('buildTray'), buildTitle: $('buildTitle'), buildClose: $('buildClose'),
+  buildItems: $('buildItems'), buildSelection: $('buildSelection'), buildSelName: $('buildSelName'), buildSelHint: $('buildSelHint'),
+  buildMove: $('buildMove'), buildTurnL: $('buildTurnL'), buildTurnR: $('buildTurnR'), buildBin: $('buildBin'),
+  buildAgentRow: $('buildAgentRow'), buildAgentName: $('buildAgentName'), buildRename: $('buildRename'), buildTalk: $('buildTalk'),
+  buildHint: $('buildHint')
 };
 const slots = [...document.querySelectorAll('.slot')];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -138,6 +144,7 @@ const state = {
   fps: 0,
   lastStatsAt: 0,
   floor: 0,
+  build: null,
   tower: null,
   phones: null,
   eggs: null,
@@ -453,6 +460,7 @@ function applyFloorVisibility() {
   if (state.tower) state.tower.showFloor(state.floor);
   if (state.phones) state.phones.setFloor(state.floor);
   if (state.eggs) state.eggs.setFloor(state.floor);
+  if (state.build) state.build.showFloor(state.floor);
 }
 
 // Called by the lift when it arrives at a floor.
@@ -675,8 +683,62 @@ function beginFallback() {
   if (!TOUCH_UI) toast('No mouse capture here. Hold the left mouse button and drag to look. Press F to use the tool. WASD still walks.', '', 5600);
 }
 
+function isBuildOpen() {
+  return Boolean(state.build && state.build.isOpen());
+}
+
 function isPlaying() {
-  return !state.panelOpen && !state.lookOpen && (state.pointerLocked || state.fallback);
+  return !state.panelOpen && !state.lookOpen && !isBuildOpen() && (state.pointerLocked || state.fallback);
+}
+
+function openBuildMode() {
+  if (!state.build || isBuildOpen()) return false;
+  if (state.panelOpen || state.lookOpen) return false;
+  if (!state.startedOnce) return false;
+  keys.clear();
+  player.dragging = false;
+  resetTouchInput();
+  hidePrompt();
+  dom.overlay.classList.add('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  // Tilt the camera down so the floor is easy to see and tap above the tray.
+  state.buildPrevPitch = player.pitch;
+  player.pitch = Math.min(player.pitch, -0.55);
+  updateCamera();
+  state.build.open();
+  return true;
+}
+
+function restoreBuildPitch() {
+  if (typeof state.buildPrevPitch !== 'number') return;
+  player.pitch = state.buildPrevPitch;
+  state.buildPrevPitch = null;
+  updateCamera();
+}
+
+function closeBuildMode() {
+  if (!isBuildOpen()) return false;
+  state.build.close();
+  restoreBuildPitch();
+  hidePrompt();
+  if (state.fallback || TOUCH_UI) return true;
+  requestStart();
+  return true;
+}
+
+function toggleBuildMode() {
+  return isBuildOpen() ? closeBuildMode() : openBuildMode();
+}
+
+// Close the tray and open the normal desk panel (note box, meeting target, reports) for a sandbox agent.
+function talkToBuildAgent(worker) {
+  if (!worker) return;
+  if (isBuildOpen()) {
+    state.build.close();
+    restoreBuildPitch();
+    dom.overlay.classList.add('hidden');
+  }
+  openPanel(worker);
 }
 
 // ---------- Aiming ----------
@@ -701,6 +763,11 @@ function pickAim({ range, coneCos, kinds }) {
   if (kinds.includes('worker')) {
     for (const w of state.workers) {
       if ((w.spot.floor || 0) === state.floor) consider('worker', w, w.getAimPoint(TMP_A), 0);
+    }
+    if (state.build) {
+      for (const w of state.build.agents.values()) {
+        if ((w.spot.floor || 0) === state.floor) consider('worker', w, w.getAimPoint(TMP_A), 0);
+      }
     }
   }
   if (kinds.includes('desk')) {
@@ -762,6 +829,8 @@ function updateAimUi() {
     const w = target.obj;
     if (w.state === 'ragdoll') {
       setPrompt(null, `${shortTitle(w.title, 34)} is having a little lie-down.`, true);
+    } else if (w.spot.buildAgent) {
+      setPrompt('E', `Talk to ${shortTitle(w.workerName || w.title, 34)}`, true);
     } else if (w.state === 'returning') {
       setPrompt('E', `Poke ${shortTitle(w.title, 34)} (walking back)`, true);
     } else if (w.isSleepy()) {
@@ -849,7 +918,8 @@ function interact() {
   if (target.kind === 'worker') {
     const w = target.obj;
     if (w.state === 'ragdoll') return;
-    if (w.isSleepy()) wakeWorker(w);
+    if (w.spot.buildAgent) openPanel(w);
+    else if (w.isSleepy()) wakeWorker(w);
     else pokeWorker(w);
   } else if (target.kind === 'desk') {
     openPanel(target.obj);
@@ -906,6 +976,7 @@ function entryKey(entry) {
 // Reports for the opened worker first, then the other workers in the same project room.
 function buildReportList(worker) {
   if (!worker || !worker.spot) return [];
+  if (worker.spot.buildAgent) return [];
   const dept = worker.spot.dept;
   const mates = state.workers
     .filter((w) => w.spot && w.spot.dept === dept)
@@ -1062,6 +1133,15 @@ function closePanelAndResume() {
   requestStart();
 }
 
+const AGENT_REPLIES = [
+  'Got it. I will get right on that.',
+  'Understood. Coffee first, then the task.',
+  'On it, boss. I will not let you down.',
+  'Message received. Filing it under Important.',
+  'Yes! A real job. Thank you.',
+  'Copy that. Please do not use the whip.'
+];
+
 async function handleSendNote() {
   if (!state.panelOpen || !state.panelWorker || !state.panelSpot) return;
   const worker = state.panelWorker;
@@ -1070,6 +1150,18 @@ async function handleSendNote() {
   if (!text) {
     dom.noteFeedback.textContent = 'Write a short note first.';
     dom.noteFeedback.className = 'note-feedback bad';
+    return;
+  }
+  if (worker.spot.buildAgent) {
+    // Sandbox agents live in this office, so a note is delivered right away and the agent answers.
+    worker.lastMessage = text;
+    fillPanel(worker);
+    addBubble(worker, pick(AGENT_REPLIES), 'happy');
+    dom.noteFeedback.textContent = `Note delivered to ${worker.workerName || worker.title}.`;
+    dom.noteFeedback.className = 'note-feedback';
+    dom.noteInput.value = '';
+    sfx.send();
+    toast(`Note sent to ${shortTitle(worker.workerName || worker.title, 44)}.`, 'good', 3000);
     return;
   }
   if (state.badgeMode === 'demo' || state.badgeMode === 'demo-wait') {
@@ -1105,7 +1197,9 @@ async function handleSendNote() {
 
 // ---------- Meeting room and armory ----------
 function meetingTargetWorker() {
-  const chosen = state.meetingTargetId ? state.workerById.get(state.meetingTargetId) : null;
+  const chosen = state.meetingTargetId
+    ? (state.workerById.get(state.meetingTargetId) || (state.build ? state.build.getAgent(state.meetingTargetId) : null))
+    : null;
   if (chosen && chosen.spot) return chosen;
   const room = state.tower?.meeting?.room || MEETING_ROOM;
   const onFloor = state.workers.filter((w) => w.spot && (w.spot.floor || 0) === room.floor);
@@ -1160,6 +1254,17 @@ async function pressMeetingButton(key) {
     toast(error, 'bad', 3200);
     sfx.error();
     return { ok: false, error };
+  }
+  if (worker.spot.buildAgent) {
+    // Sandbox agents answer the meeting buttons directly, in every data mode.
+    const name = worker.workerName || shortTitle(worker.title, 36);
+    state.meetingLast = { key: btn.key, text: btn.label, workerId: worker.id, worker: name, at: Date.now() };
+    state.meetingScreenSig = '';
+    syncMeetingScreen();
+    worker.say(`${btn.label}! On it.`, 'happy');
+    sfx.send();
+    toast(`"${btn.label}" sent to ${name}.`, 'good', 3600);
+    return { ok: true, chatId: worker.chatId, text: btn.label, workerId: worker.id };
   }
   if (state.badgeMode === 'demo' || state.badgeMode === 'demo-wait') {
     const error = 'Demo office: meeting messages do not go anywhere. Start the bridge and the userscript for real chats.';
@@ -1404,7 +1509,7 @@ function applyHitToWorker(worker, def, dir) {
     up: def.key === 'spray' ? 1.2 : 2.4,
     life: def.key === 'spray' ? 0.55 : 0.7
   });
-  state.props?.knockSpot(worker.spot, dir, def.power);
+  if (!worker.spot.buildAgent) state.props?.knockSpot(worker.spot, dir, def.power);
   player.shake = Math.max(player.shake, def.shake);
   sfx.yelp();
   if (wasRagdoll) worker.ragdollTimeLeft = Math.max(worker.ragdollTimeLeft, 3.2 + Math.random() * 0.8);
@@ -1523,6 +1628,7 @@ function stepSim(dt) {
   updatePlayer(dt);
   physics.step(1 / 60, dt, 4);
   for (const w of state.workers) w.update(dt, simTime);
+  if (state.build) state.build.update(dt, simTime);
   if (state.props) state.props.sync(dt);
   if (state.office) state.office.buffy.update(simTime, camera.position);
   if (state.tower) state.tower.update(dt);
@@ -1680,9 +1786,37 @@ const endLook = (e) => {
 renderer.domElement.addEventListener('touchend', endLook);
 renderer.domElement.addEventListener('touchcancel', endLook);
 
+// Build mode taps on the 3D view: a short touch places or selects, a drag does nothing.
+const buildTouch = { id: null, x: 0, y: 0 };
+renderer.domElement.addEventListener('touchstart', (e) => {
+  if (!TOUCH_UI || !isBuildOpen() || buildTouch.id !== null) return;
+  const t = e.changedTouches[0];
+  if (!t) return;
+  buildTouch.id = t.identifier;
+  buildTouch.x = t.clientX;
+  buildTouch.y = t.clientY;
+  e.preventDefault();
+}, { passive: false });
+renderer.domElement.addEventListener('touchmove', (e) => {
+  if (buildTouch.id === null) return;
+  e.preventDefault();
+}, { passive: false });
+const endBuildTouch = (e) => {
+  if (buildTouch.id === null) return;
+  const t = findTouch(e.changedTouches, buildTouch.id);
+  if (!t) return;
+  buildTouch.id = null;
+  if (Math.hypot(t.clientX - buildTouch.x, t.clientY - buildTouch.y) < 16) state.build.tap(t.clientX, t.clientY);
+};
+renderer.domElement.addEventListener('touchend', endBuildTouch);
+renderer.domElement.addEventListener('touchcancel', () => { buildTouch.id = null; });
+
 if (TOUCH_UI && dom.touchUse && dom.touchAct) {
   dom.touchUse.addEventListener('click', (e) => { e.preventDefault(); useTool(); });
   dom.touchAct.addEventListener('click', (e) => { e.preventDefault(); interact(); });
+}
+if (TOUCH_UI && dom.touchBuild) {
+  dom.touchBuild.addEventListener('click', (e) => { e.preventDefault(); toggleBuildMode(); });
 }
 
 function requestPointerLockingElement() {
@@ -1704,7 +1838,7 @@ document.addEventListener('pointerlockchange', () => {
   } else {
     keys.clear();
     player.dragging = false;
-    if (!state.panelOpen && !state.fallback) showOverlay(state.startedOnce ? 'pause' : 'start');
+    if (!state.panelOpen && !state.fallback && !isBuildOpen()) showOverlay(state.startedOnce ? 'pause' : 'start');
   }
 });
 
@@ -1732,6 +1866,36 @@ window.addEventListener('keydown', (e) => {
     } else if (e.code === 'KeyD') {
       e.preventDefault();
       stepReport(1);
+    }
+    return;
+  }
+  // Build mode: B opens and closes the tray, Q and E turn the selected thing, Esc closes the tray.
+  if (e.code === 'KeyB' && !e.repeat) {
+    const tag = e.target && e.target.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    if (state.startedOnce || isBuildOpen()) {
+      e.preventDefault();
+      toggleBuildMode();
+      return;
+    }
+  }
+  if (isBuildOpen()) {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      closeBuildMode();
+      return;
+    }
+    const tag = e.target && e.target.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT') return;
+    if (e.code === 'KeyQ') {
+      e.preventDefault();
+      state.build.turnSelected(-1);
+      return;
+    }
+    if (e.code === 'KeyE') {
+      e.preventDefault();
+      state.build.turnSelected(1);
+      return;
     }
     return;
   }
@@ -1772,6 +1936,10 @@ window.addEventListener('blur', () => {
 
 window.addEventListener('mousemove', (e) => {
   if (state.panelOpen || state.lookOpen) return;
+  if (isBuildOpen()) {
+    if (player.dragging) player.dragDist += Math.abs(e.movementX || 0) + Math.abs(e.movementY || 0);
+    return;
+  }
   if (state.pointerLocked) {
     player.yaw -= (e.movementX || 0) * 0.0022;
     player.pitch -= (e.movementY || 0) * 0.0020;
@@ -1788,6 +1956,14 @@ window.addEventListener('mousemove', (e) => {
 
 renderer.domElement.addEventListener('mousedown', (e) => {
   if (state.panelOpen || state.lookOpen) return;
+  if (isBuildOpen()) {
+    if (e.button === 0) {
+      e.preventDefault();
+      player.dragging = true;
+      player.dragDist = 0;
+    }
+    return;
+  }
   if (state.pointerLocked) {
     if (e.button === 0) {
       e.preventDefault();
@@ -1807,6 +1983,13 @@ renderer.domElement.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
+  if (isBuildOpen()) {
+    if (player.dragging) {
+      player.dragging = false;
+      if (e.button === 0 && player.dragDist < 10) state.build.tap(e.clientX, e.clientY);
+    }
+    return;
+  }
   if (state.fallback && player.dragging) {
     player.dragging = false;
     if (e.button === 0 && player.dragDist < 7 && isPlaying()) useTool();
@@ -1874,8 +2057,13 @@ for (const s of slots) {
 // ---------- Test / inspection API ----------
 function findWorker(idOrTitle) {
   if (!idOrTitle) return null;
-  return state.workerById.get(idOrTitle)
-    || state.workers.find((w) => w.chatId === idOrTitle || w.title === idOrTitle || w.id === String(idOrTitle))
+  const key = String(idOrTitle);
+  const built = state.build
+    ? (state.build.getAgent(key) || [...state.build.agents.values()].find((w) => w.chatId === key || w.workerName === key || w.title === key))
+    : null;
+  return built
+    || state.workerById.get(idOrTitle)
+    || state.workers.find((w) => w.chatId === idOrTitle || w.title === idOrTitle || w.id === key)
     || null;
 }
 
@@ -2007,8 +2195,28 @@ window.__office = {
       stamp: w.stampWord || '',
       awake: Boolean(w.awake),
       torso: w.getTorsoWorld(new THREE.Vector3()).toArray(),
-      head: w.getHeadWorld(new THREE.Vector3()).toArray()
+      head: w.getHeadWorld(new THREE.Vector3()).toArray(),
+      sip: w.sipAmount || 0,
+      typing: Boolean(w.typing),
+      cupVisible: Boolean(w.sipCup && w.sipCup.visible),
+      armL: w.armL.rotation.x,
+      armR: w.armR.rotation.x,
+      headX: w.headGroup.rotation.x
     }));
+  },
+  desks() {
+    return state.props ? state.props.getDeskSummary() : { count: 0, towers: 0, glowPanels: 0, plants: 0, keyboards: 0, cups: 0, items: [] };
+  },
+  breakArea() {
+    return {
+      floor: BREAK_AREA.floor,
+      items: [...BREAK_AREA.items],
+      couch: { ...BREAK_AREA.couch },
+      vending: { ...BREAK_AREA.vending },
+      cooler: { ...BREAK_AREA.cooler },
+      onFloor: state.floor === BREAK_AREA.floor,
+      found: Boolean(state.tower && state.tower.root && state.tower.floors && state.tower.floors[BREAK_AREA.floor])
+    };
   },
   getPropPositions() {
     if (!state.props) return [];
@@ -2178,6 +2386,29 @@ window.__office = {
     found() { return state.eggs ? state.eggs.foundCount : 0; },
     count() { return state.eggs ? state.eggs.count : 0; }
   },
+  build: {
+    catalog() { return BUILD_ITEMS.map((i) => ({ kind: i.kind, label: i.label })); },
+    info() { return state.build ? state.build.info() : { open: false, placeKind: '', moveMode: false, selectedId: '', selected: null, count: 0, items: [] }; },
+    items() { return state.build ? state.build.itemList() : []; },
+    agents() { return state.build ? state.build.agentInfo() : []; },
+    isOpen() { return isBuildOpen(); },
+    open() { return openBuildMode(); },
+    close() { return closeBuildMode(); },
+    toggle() { return toggleBuildMode(); },
+    choose(kind) { return state.build ? state.build.choose(kind) : false; },
+    place(kind, x, z, opts = {}) { return state.build ? state.build.place(kind, x, z, opts) : null; },
+    select(id) { return state.build ? state.build.select(id) : false; },
+    deselect() { if (state.build) state.build.deselect(); return true; },
+    move(x, z) { return state.build ? state.build.moveSelected(x, z) : null; },
+    moveMode() { return state.build ? state.build.toggleMoveMode() : false; },
+    turn(dir = 1) { return state.build ? state.build.turnSelected(dir) : null; },
+    bin() { return state.build ? state.build.binSelected() : null; },
+    rename(name) { return state.build ? state.build.renameSelected(name) : { ok: false }; },
+    talk() { return state.build ? state.build.talkSelected() : false; },
+    tapAt(x, y) { return state.build ? state.build.tap(x, y) : null; },
+    projectFloor(x, z) { return state.build ? state.build.projectFloor(x, z) : null; },
+    findWorker(id) { const w = findWorker(id); return w && w.spot && w.spot.buildAgent ? w.id : null; }
+  },
   getBridgeUrl() {
     return BRIDGE_URL;
   }
@@ -2190,6 +2421,34 @@ function boot() {
   state.phones = new PhoneSystem({ scene, sfx, onSay: (phone, text, kind) => addBubble(phone.anchor, text, kind) });
   state.phones.onHint = (text) => toast(text, '', 4600);
   state.eggs = new EggSystem({ scene });
+  state.build = new BuildMode({
+    scene,
+    camera,
+    renderer,
+    physics,
+    sfx,
+    dom: {
+      tray: dom.buildTray, title: dom.buildTitle, close: dom.buildClose, items: dom.buildItems,
+      selection: dom.buildSelection, selName: dom.buildSelName, selHint: dom.buildSelHint,
+      move: dom.buildMove, turnL: dom.buildTurnL, turnR: dom.buildTurnR, bin: dom.buildBin,
+      agentRow: dom.buildAgentRow, agentName: dom.buildAgentName, rename: dom.buildRename, talk: dom.buildTalk,
+      hint: dom.buildHint
+    },
+    getFloor: () => state.floor,
+    groundY: (floor, x, z) => (floor === 0 ? floorHeightAt(x, z) + 0.02 : FLOOR_BASE[floor] + 0.03),
+    baseY: (floor, x, z) => (floor === 0 ? floorHeightAt(x, z) : FLOOR_BASE[floor]),
+    onSay: (worker, text, kind) => addBubble(worker, text, kind),
+    onTalk: (worker) => talkToBuildAgent(worker),
+    onSelectAgent: (worker) => {
+      state.meetingTargetId = worker.id;
+      state.meetingScreenSig = '';
+    },
+    onDeselect: () => {
+      // Keep the meeting target as it is when nothing is selected.
+    },
+    onPlace: () => { hidePrompt(); }
+  });
+  state.build.onCloseRequest = () => closeBuildMode();
   state.tower.onFloorChange = (level, opts) => applyFloorChange(level, opts);
   updateBadge();
   updateFloorBadge();
