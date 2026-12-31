@@ -1,6 +1,26 @@
 // All sounds are made in the browser with WebAudio. No audio files.
 // start() is called after the first click: it builds the office room tone and resumes audio.
 // play(name, pos) plays a named sound with a simple distance falloff from the listener.
+// The wired game sounds come from the finished sound kit in soundkit.js, each with a
+// small random pitch so repeats do not sound identical. Older built-in sounds stay
+// as the fallback and for the remaining effects.
+import * as soundKit from './soundkit.js';
+
+const KIT_PITCH = 0.06; // plus or minus 6 percent on each kit sound
+const KIT_SOUNDS = {
+  whip: { kit: 'whipCrack', opts: { volume: 0.8 } },
+  whipCrack: { kit: 'whipCrack', opts: { volume: 0.8 } },
+  buildPlace: { kit: 'whoosh', opts: { volume: 0.5, duration: 0.4 } },
+  buildBin: { kit: 'whoosh', opts: { volume: 0.45, duration: 0.35 } },
+  pickup: { kit: 'whoosh', opts: { volume: 0.5, duration: 0.4 } },
+  phoneRing: { kit: 'phoneRing', opts: { volume: 0.8, rings: 1 } },
+  phoneAnswer: { kit: 'phonePickup', opts: { volume: 0.9 } },
+  keyboard: { kit: 'typing', opts: { volume: 0.55, rate: 0.11, autoDing: false, autoError: false, duration: 0.34 } },
+  liftDing: { kit: 'elevatorDing', opts: { volume: 0.7 } },
+  liftDoor: { kit: 'elevatorDoors', opts: { volume: 0.6 } },
+  liftMove: { kit: 'elevatorMotor', opts: { volume: 0.55, duration: 1.2 } },
+};
+
 export class Sfx {
   constructor() {
     this.ctx = null;
@@ -12,6 +32,8 @@ export class Sfx {
     this.roomLevel = 0;
     this.gainScale = 1;
     this.played = [];
+    this.kitCalls = [];
+    this.kitReady = false;
     this.listener = { x: 0, y: 1.7, z: 23.6, yaw: 0 };
     this._ambientTimer = null;
   }
@@ -45,6 +67,20 @@ export class Sfx {
     this.started = true;
     this.resume();
     this.startRoomTone(this.roomLevel || 0);
+    this.startKit();
+  }
+
+  /** Start the sound kit mixer (its own small WebAudio graph) if it is not up yet. */
+  startKit() {
+    try {
+      soundKit.setMasterVolume(0.35);
+      soundKit.start();
+      this.kitReady = true;
+      return true;
+    } catch {
+      this.kitReady = false;
+      return false;
+    }
   }
 
   setListener(x, y, z, yaw = 0) {
@@ -52,6 +88,7 @@ export class Sfx {
     this.listener.y = y;
     this.listener.z = z;
     this.listener.yaw = yaw;
+    try { soundKit.setListener(x, y, z); } catch { /* sound is never critical */ }
   }
 
   longNoiseBuffer(seconds = 2) {
@@ -227,76 +264,97 @@ export class Sfx {
   }
 
   // ---------- Tool sounds ----------
+  // The whip action goes through play() so it records the kit call and gets a random pitch.
   whip() {
+    this.play('whip');
+  }
+
+  // Older built-in crack, used only when the sound kit cannot start.
+  whipSound() {
     this.noise({ dur: 0.07, gain: 0.5, freq: 900, sweepTo: 5200, type: 'bandpass', q: 1.2 });
     this.tone({ freq: 150, to: 48, dur: 0.16, type: 'triangle', gain: 0.55, delay: 0.035 });
     this.tone({ freq: 980, to: 180, dur: 0.11, type: 'square', gain: 0.13, delay: 0.04 });
   }
 
-  paper() {
+  // Every direct call below goes through play() so the cue is recorded and plays once.
+  paper() { this.play('newspaper'); }
+  spray() { this.play('spray'); }
+  stamp() { this.play('stamp'); }
+  bat() { this.play('bat'); }
+  gun() { this.play('gun'); }
+  boing() { this.play('boing'); }
+  thump() { this.play('thump'); }
+  wake() { this.play('wake'); }
+  poke() { this.play('poke'); }
+  click() { this.play('click'); }
+  send() { this.play('send'); }
+  error() { this.play('error'); }
+  yelp() { this.play('yelp'); }
+
+  paperSound() {
     this.noise({ dur: 0.11, gain: 0.45, freq: 1900, sweepTo: 500, type: 'lowpass', q: 0.5 });
     this.tone({ freq: 190, to: 80, dur: 0.12, type: 'triangle', gain: 0.4 });
   }
 
-  spray() {
+  spraySound() {
     this.noise({ dur: 0.32, gain: 0.2, freq: 3800, sweepTo: 6200, type: 'highpass', q: 0.4 });
     this.tone({ freq: 620, to: 410, dur: 0.1, type: 'sine', gain: 0.08 });
   }
 
-  stamp() {
+  stampSound() {
     this.tone({ freq: 110, to: 52, dur: 0.16, type: 'sine', gain: 0.65 });
     this.noise({ dur: 0.06, gain: 0.3, freq: 700, type: 'lowpass', q: 0.4 });
     this.tone({ freq: 390, to: 520, dur: 0.08, type: 'square', gain: 0.08, delay: 0.05 });
   }
 
   // A wooden swat: short crack and a low knock.
-  bat() {
+  batSound() {
     this.noise({ dur: 0.07, gain: 0.45, freq: 760, sweepTo: 260, type: 'bandpass', q: 0.8 });
     this.tone({ freq: 130, to: 62, dur: 0.16, type: 'triangle', gain: 0.55 });
     this.tone({ freq: 520, to: 360, dur: 0.06, type: 'square', gain: 0.08 });
   }
 
   // A cartoon bang: noisy pop, low thump and a little ring.
-  gun() {
+  gunSound() {
     this.noise({ dur: 0.14, gain: 0.48, freq: 1600, sweepTo: 320, type: 'lowpass', q: 0.6 });
     this.tone({ freq: 210, to: 55, dur: 0.18, type: 'square', gain: 0.28 });
     this.tone({ freq: 1400, to: 520, dur: 0.09, type: 'sawtooth', gain: 0.08 });
   }
 
-  boing() {
+  boingSound() {
     this.tone({ freq: 170, to: 430, dur: 0.16, type: 'sine', gain: 0.35 });
     this.tone({ freq: 430, to: 210, dur: 0.22, type: 'sine', gain: 0.22, delay: 0.15 });
   }
 
-  thump() {
+  thumpSound() {
     this.tone({ freq: 75, to: 42, dur: 0.12, type: 'triangle', gain: 0.38 });
     this.noise({ dur: 0.06, gain: 0.18, freq: 420, type: 'lowpass', q: 0.4 });
   }
 
-  wake() {
+  wakeSound() {
     this.tone({ freq: 520, dur: 0.11, type: 'triangle', gain: 0.18 });
     this.tone({ freq: 700, dur: 0.13, type: 'triangle', gain: 0.18, delay: 0.1 });
     this.tone({ freq: 940, dur: 0.18, type: 'triangle', gain: 0.18, delay: 0.2 });
   }
 
-  poke() {
+  pokeSound() {
     this.tone({ freq: 680, to: 980, dur: 0.07, type: 'sine', gain: 0.2 });
   }
 
-  click() {
+  clickSound() {
     this.tone({ freq: 520, to: 680, dur: 0.05, type: 'square', gain: 0.08 });
   }
 
-  send() {
+  sendSound() {
     this.tone({ freq: 660, dur: 0.12, type: 'sine', gain: 0.2 });
     this.tone({ freq: 990, dur: 0.18, type: 'sine', gain: 0.18, delay: 0.1 });
   }
 
-  error() {
+  errorSound() {
     this.tone({ freq: 180, to: 120, dur: 0.2, type: 'sawtooth', gain: 0.12 });
   }
 
-  yelp() {
+  yelpSound() {
     this.tone({ freq: 740, to: 1120, dur: 0.13, type: 'sawtooth', gain: 0.09 });
     this.tone({ freq: 980, to: 620, dur: 0.16, type: 'sawtooth', gain: 0.07, delay: 0.11 });
   }
@@ -373,6 +431,30 @@ export class Sfx {
   play(name, pos = null) {
     this.played.push(name);
     if (this.played.length > 40) this.played.shift();
+    // Wired sounds play from the finished sound kit, with a small random pitch.
+    const wired = KIT_SOUNDS[name];
+    if (wired) {
+      const pitch = Number((1 + (Math.random() * 2 - 1) * KIT_PITCH).toFixed(3));
+      this.kitCalls.push({ game: name, kit: wired.kit, pitch });
+      if (this.kitCalls.length > 200) this.kitCalls.shift();
+      if (this.enabled) {
+        try {
+          if (!this.kitReady) this.startKit();
+          const opts = { ...(wired.opts || {}), pitch };
+          if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y) && Number.isFinite(pos.z)) {
+            opts.x = pos.x;
+            opts.y = pos.y;
+            opts.z = pos.z;
+          }
+          if (pos && pos.direction) opts.direction = pos.direction;
+          if (pos && Number.isFinite(pos.duration)) opts.duration = pos.duration;
+          soundKit.play(wired.kit, opts);
+          return;
+        } catch { /* fall through to the older built-in sound */ }
+      } else {
+        return;
+      }
+    }
     let scale = 1;
     if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y) && Number.isFinite(pos.z)) {
       const dx = pos.x - this.listener.x;
@@ -385,18 +467,21 @@ export class Sfx {
     this.gainScale = oldScale * scale;
     try {
       switch (name) {
-        case 'whipCrack': case 'whip': this.whip(); break;
-        case 'newspaper': this.paper(); break;
-        case 'spray': this.spray(); break;
-        case 'stamp': this.stamp(); break;
-        case 'yelp': this.yelp(); break;
-        case 'boing': this.boing(); break;
-        case 'thump': this.thump(); break;
-        case 'wake': this.wake(); break;
-        case 'poke': this.poke(); break;
-        case 'click': this.click(); break;
-        case 'send': this.send(); break;
-        case 'error': this.error(); break;
+        case 'whipCrack': case 'whip': this.whipSound(); break;
+        case 'newspaper': this.paperSound(); break;
+        case 'spray': this.spraySound(); break;
+        case 'stamp': this.stampSound(); break;
+        case 'bat': this.batSound(); break;
+        case 'gun': this.gunSound(); break;
+        case 'yelp': this.yelpSound(); break;
+        case 'boing': this.boingSound(); break;
+        case 'thump': this.thumpSound(); break;
+        case 'wake': this.wakeSound(); break;
+        case 'poke': this.pokeSound(); break;
+        case 'click': this.clickSound(); break;
+        case 'pickup': this.clickSound(); break;
+        case 'send': this.sendSound(); break;
+        case 'error': this.errorSound(); break;
         case 'phoneRing': this.ring(); break;
         case 'phoneAnswer': this.phonePickup(); break;
         case 'phoneHangup': this.phoneHangup(); break;
@@ -423,7 +508,8 @@ export class Sfx {
       ctx: this.ctx ? this.ctx.state : 'none',
       roomTone: Boolean(this.roomTone),
       roomLevel: this.roomLevel,
-      played: this.played.slice(-8),
+      played: this.played.slice(-24),
+      kit: this.kitCalls.slice(-120),
     };
   }
 }

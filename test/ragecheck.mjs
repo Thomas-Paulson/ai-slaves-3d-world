@@ -349,6 +349,27 @@ async function main() {
     check(reactionBubbles.some((t) => /YOWCH|WHIP|TYPING|FEELINGS|AWAKE|CONTRACT/.test(t)), 'a whip hit puts a chatter line in a speech bubble', reactionBubbles.join(' | '));
     check(reactionBubbles.some((t) => /READING|WHAP|PAPER CUT|BAD HUMAN|BUFFY|PRINTED/.test(t)), 'a newspaper hit puts a chatter line in a speech bubble', reactionBubbles.join(' | '));
 
+    // The sound kit plays the whip crack and desk typing with a small random pitch.
+    const whipKit = await toolsPage.evaluate(() => window.__office.getExtras().audio.kit.filter((c) => c.game === 'whip'));
+    check(whipKit.length > 0 && whipKit.every((c) => c.kit === 'whipCrack' && c.pitch >= 0.94 && c.pitch <= 1.06), 'a whip hit plays the sound kit whip crack with a small random pitch', JSON.stringify(whipKit));
+    const pitchCalls = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      for (let i = 0; i < 8; i++) o.audio.play('whip');
+      return o.getExtras().audio.kit.filter((c) => c.game === 'whip').map((c) => c.pitch);
+    });
+    check(pitchCalls.length >= 8 && new Set(pitchCalls).size > 1 && pitchCalls.every((p) => p >= 0.94 && p <= 1.06), 'repeated sounds get different small pitch values', JSON.stringify(pitchCalls));
+    const keyKit = await toolsPage.evaluate(() => {
+      const o = window.__office;
+      const before = o.getExtras().audio.kit.filter((c) => c.game === 'keyboard').length;
+      for (let i = 0; i < 60; i++) {
+        o.step(0.2);
+        const k = o.getExtras().audio.kit.filter((c) => c.game === 'keyboard');
+        if (k.length > before) return { calls: k.slice(-3), grew: true };
+      }
+      return { calls: [], grew: false };
+    });
+    check(keyKit.grew && keyKit.calls.length > 0 && keyKit.calls.every((c) => c.kit === 'typing'), 'a worker typing at a desk plays the sound kit typing', JSON.stringify(keyKit));
+
     // ---------- 3b. Armory pickups, the HR joke and the meeting room buttons ----------
     console.log('\n[3b] Armory pickups, the bat HR joke and the five meeting room buttons');
     const armoryWall = await toolsPage.evaluate(() => {
@@ -386,6 +407,8 @@ async function main() {
     });
     check(batTaken.weapons.bat === true && batTaken.mounts.find((m) => m.type === 'bat').taken === true && !batTaken.targets.some((t) => t.type === 'bat'), 'pressing E takes the baseball bat off the wall', JSON.stringify(batTaken.mounts));
     check(batTaken.tool === 'bat' && !batTaken.hidden.includes('bat') && /many/.test(batTaken.hotbar), 'the bat becomes the tool in hand and its hotbar slot appears', JSON.stringify({ tool: batTaken.tool, hidden: batTaken.hidden, hotbar: batTaken.hotbar }));
+    const pickupKit = await toolsPage.evaluate(() => window.__office.getExtras().audio.kit.filter((c) => c.game === 'pickup'));
+    check(pickupKit.length > 0 && pickupKit[pickupKit.length - 1].kit === 'whoosh', 'picking up an object plays the sound kit whoosh', JSON.stringify(pickupKit));
 
     const gunTarget = armoryWall.targets.find((t) => t.type === 'gun');
     await toolsPage.evaluate((p) => { const o = window.__office; o.debugLookAt(p[0], p[1], p[2]); o.step(0.05); }, gunTarget.point);
@@ -413,9 +436,10 @@ async function main() {
       const first = o.getState();
       o.step(1.6);
       const second = o.getState();
-      return { gunOk: gun.ok, batOk: bat.ok, gunBubbles, first: first.bubbles.slice(), second: second.bubbles.slice(), log: second.speechLog.slice(-12) };
+      return { gunOk: gun.ok, batOk: bat.ok, gunBubbles, first: first.bubbles.slice(), second: second.bubbles.slice(), log: second.speechLog.slice(-12), audio: o.getExtras().audio.played };
     }, hrWorker.id);
     check(hrTalk.gunOk && hrTalk.batOk, 'the gun and the bat both hit a worker through the tool flow');
+    check(hrTalk.audio.includes('gun') && hrTalk.audio.includes('bat'), 'the gun and the bat each play their sound', JSON.stringify(hrTalk.audio));
     check(hrTalk.gunBubbles.some((t) => /TOY|SECURITY|COMPILING|CANNON|STANDUP/.test(t)), 'a gun hit makes the worker shout a reaction line', hrTalk.gunBubbles.join(' | '));
     check(hrTalk.first.includes("Ow! I'm calling human resources!"), 'a bat hit makes the worker say "Ow! I\'m calling human resources!"', JSON.stringify(hrTalk.first));
     check(!hrTalk.first.includes('Buddy, I am HR.'), 'the HR reply waits until after the first line', JSON.stringify(hrTalk.first));
@@ -443,9 +467,10 @@ async function main() {
     const meetingDemoPress = await toolsPage.evaluate(() => {
       const o = window.__office;
       o.step(0.15);
-      return { toast: document.getElementById('toast').textContent, last: o.getState().meeting.last };
+      return { toast: document.getElementById('toast').textContent, last: o.getState().meeting.last, audio: o.getExtras().audio.played };
     });
     check(/Demo office: meeting messages do not go anywhere/.test(meetingDemoPress.toast) && meetingDemoPress.last === null, 'in the demo office a meeting button explains that messages do not go anywhere', meetingDemoPress.toast);
+    check(meetingDemoPress.audio.includes('click') && meetingDemoPress.audio.includes('error'), 'a meeting button press plays its click and its error cue', JSON.stringify(meetingDemoPress.audio));
 
     // ---------- 3c. Ground floor: corridor signs, launcher screen, game shop ----------
     console.log('\n[3c] Ground floor: corridor signs, the launcher screen and the game shop');
@@ -524,7 +549,8 @@ async function main() {
         held: s.shop.held, looking: s.shop.looking, look: s.shop.look,
         targets: o.shop.targets().length,
         taken: s.shop.games.find((g) => g.id === s.shop.held)?.taken,
-        playing: s.playing
+        playing: s.playing,
+        audio: o.getExtras().audio.played
       };
     });
     check(picked.cardVisible && picked.looking && picked.held === box0.id && picked.taken === true && picked.targets === 5 && picked.playing === false, 'pressing E takes the box off the shelf and holds it up to look at', JSON.stringify({ held: picked.held, looking: picked.looking, targets: picked.targets, taken: picked.taken, playing: picked.playing }));
@@ -535,9 +561,11 @@ async function main() {
       const o = window.__office;
       o.step(0.05);
       const s = o.getState();
-      return { cardHidden: document.getElementById('lookCard').classList.contains('hidden'), held: s.shop.held, looking: s.shop.looking, targets: o.shop.targets().length, taken: s.shop.games.some((g) => g.taken), playing: s.playing };
+      return { cardHidden: document.getElementById('lookCard').classList.contains('hidden'), held: s.shop.held, looking: s.shop.looking, targets: o.shop.targets().length, taken: s.shop.games.some((g) => g.taken), playing: s.playing, audio: o.getExtras().audio.played };
     });
     check(putBack.cardHidden && putBack.held === null && putBack.looking === false && putBack.targets === 6 && putBack.taken === false && putBack.playing === true, 'PUT IT BACK returns the box to the shelf and the player can walk again', JSON.stringify(putBack));
+    const shopAudio = await toolsPage.evaluate(() => window.__office.getExtras().audio.kit.filter((c) => c.game === 'pickup'));
+    check(picked.audio.includes('pickup') && putBack.audio.includes('pickup') && shopAudio.length >= 2 && shopAudio[shopAudio.length - 1].kit === 'whoosh', 'taking a shop box and putting it back each play a pickup sound', JSON.stringify({ picked: picked.audio, putBack: putBack.audio, shop: shopAudio.slice(-3) }));
 
     const covers = await toolsPage.evaluate(() => {
       const o = window.__office;
@@ -672,6 +700,9 @@ async function main() {
     check(Math.abs(rideUp.state.camera.y - 9.08) < 0.25, 'the camera sits at the lobby floor height', rideUp.state.camera.y.toFixed(2));
     check(rideUp.extras.ui.floorBadge === 'FLOOR 2 · LOBBY & RECEPTION', 'floor badge updates to the lobby', rideUp.extras.ui.floorBadge);
     check(rideUp.extras.audio.roomLevel === 1, 'room tone switches to the lobby bed', JSON.stringify(rideUp.extras.audio));
+    const rideKit = rideUp.extras.audio.kit;
+    const rideHas = (game, kit) => rideKit.some((c) => c.game === game && c.kit === kit);
+    check(rideHas('liftDoor', 'elevatorDoors') && rideHas('liftMove', 'elevatorMotor') && rideHas('liftDing', 'elevatorDing'), 'the lift depart and arrive play the sound kit elevator sounds', JSON.stringify(rideKit.filter((c) => c.game.startsWith('lift'))));
 
     const prep2 = await toolsPage.evaluate(() => {
       const o = window.__office;
@@ -725,18 +756,22 @@ async function main() {
       o.debugLookAt(p.at.x, p.at.y + 0.13, p.at.z);
       o.step(0.05);
       const s = o.getState().phones.find((x) => x.index === 0);
-      return { state: s.state, lcd: s.lcd, prompt: document.getElementById('prompt').textContent };
+      return { state: s.state, lcd: s.lcd, prompt: document.getElementById('prompt').textContent, audio: o.getExtras().audio.kit };
     });
     check(phoneRing.state === 'ringing', 'a phone on the operations floor rings', JSON.stringify(phoneRing));
+    const ringKit = phoneRing.audio.filter((c) => c.game === 'phoneRing');
+    check(ringKit.length > 0 && ringKit[ringKit.length - 1].kit === 'phoneRing', 'a ringing desk phone plays the sound kit bell', JSON.stringify(ringKit));
     check(/Answer/.test(phoneRing.prompt), 'aiming at the ringing phone shows the Answer prompt', phoneRing.prompt);
     await toolsPage.keyboard.press('e');
     const phoneAnswered = await toolsPage.evaluate(() => {
       const o = window.__office;
       o.step(0.15);
       const s = o.getState().phones.find((x) => x.index === 0);
-      return { state: s.state, lcd: s.lcd, bubbles: [...document.querySelectorAll('#bubbles .speech')].map((el) => el.textContent), prompt: document.getElementById('prompt').textContent };
+      return { state: s.state, lcd: s.lcd, bubbles: [...document.querySelectorAll('#bubbles .speech')].map((el) => el.textContent), prompt: document.getElementById('prompt').textContent, audio: o.getExtras().audio.kit };
     });
     check(phoneAnswered.state === 'active', 'pressing E answers the ringing phone', JSON.stringify(phoneAnswered));
+    const answerKit = phoneAnswered.audio.filter((c) => c.game === 'phoneAnswer');
+    check(answerKit.length > 0 && answerKit[answerKit.length - 1].kit === 'phonePickup', 'answering the phone plays the sound kit pickup click', JSON.stringify(answerKit));
     check(/Hang up/.test(phoneAnswered.prompt), 'after answering, the prompt offers to hang up', phoneAnswered.prompt);
     check(phoneAnswered.bubbles.length > 0, 'the caller speaks in a speech bubble', phoneAnswered.bubbles.join(' | '));
     await toolsPage.keyboard.press('e');
@@ -1573,6 +1608,9 @@ async function main() {
     check(binned.count === countBeforeBin - 1 && !binned.selectedId && binned.selHidden && !binned.hasBox && binned.open, 'Bin it removes the selected thing and keeps the tray open', JSON.stringify(binned));
     const buildAudio = await bp.evaluate(() => window.__office.getExtras().audio.played);
     check(buildAudio.includes('buildPlace') && buildAudio.includes('buildBin'), 'placing and binning a thing each play a small procedural sound', JSON.stringify(buildAudio));
+    const placeKit = await bp.evaluate(() => window.__office.getExtras().audio.kit);
+    const placeCall = [...placeKit].reverse().find((c) => c.game === 'buildPlace');
+    check(Boolean(placeCall) && placeCall.kit === 'whoosh' && placeCall.pitch >= 0.94 && placeCall.pitch <= 1.06, 'placing an object plays the sound kit whoosh', JSON.stringify(placeKit.slice(-6)));
 
     const agentItem = await bp.evaluate(() => { const o = window.__office; const a = o.build.agents()[0]; o.build.select(a.id); return a; });
     const agentSelUi = await bp.evaluate(() => ({ row: !document.getElementById('buildAgentRow').classList.contains('hidden'), input: document.getElementById('buildAgentName').value, name: document.getElementById('buildSelName').textContent, target: window.__office.getState().meeting.target }));
@@ -1708,8 +1746,9 @@ async function main() {
     let resetAsks = 0;
     bp.once('dialog', (d) => { resetAsks++; d.accept(); });
     await bp.click('#buildReset');
-    const afterReset = await bp.evaluate(() => { const o = window.__office; return { count: o.build.items().length, agents: o.build.agents().length, saved: o.build.saved(), open: o.build.isOpen(), selHidden: document.getElementById('buildSelection').classList.contains('hidden'), workers: o.getState().workers }; });
+    const afterReset = await bp.evaluate(() => { const o = window.__office; return { count: o.build.items().length, agents: o.build.agents().length, saved: o.build.saved(), open: o.build.isOpen(), selHidden: document.getElementById('buildSelection').classList.contains('hidden'), workers: o.getState().workers, audio: o.getExtras().audio.played }; });
     check(resetAsks === 1 && afterReset.count === 0 && afterReset.agents === 0 && afterReset.saved === null && afterReset.open && afterReset.selHidden && afterReset.workers === reloaded.workers, 'RESET asks once, clears every placed thing and agent, and keeps the tray open', JSON.stringify({ asks: resetAsks, afterReset }));
+    check(afterReset.audio.includes('click'), 'RESET plays its click cue', JSON.stringify(afterReset.audio));
     await bp.reload({ waitUntil: 'domcontentloaded' });
     await bp.waitForFunction(() => window.__office && window.__office.ready === true, null, { timeout: 30000 });
     const afterResetReload = await bp.evaluate(() => { const o = window.__office; return { count: o.build.items().length, agents: o.build.agents().length, saved: o.build.saved(), workers: o.getState().workers }; });
