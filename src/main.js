@@ -152,6 +152,7 @@ const state = {
   frames: 0,
   nextTalkAt: 7.5,
   nextTannoyAt: 38,
+  nextKeyAt: 0,
   ambientSerial: 0
 };
 
@@ -1325,7 +1326,7 @@ function pickUpWeapon(type) {
   state.weapons[type] = true;
   refreshHotbar();
   selectTool(type, false);
-  sfx.send();
+  sfx.play('pickup');
   toast(`Picked up the ${def.label.toLowerCase()}.`, 'good', 2600);
   return { ok: true, tool: type, selectedTool: state.selectedTool };
 }
@@ -1434,7 +1435,7 @@ function pickUpBox(id) {
   dom.lookCard.classList.remove('hidden');
   dom.overlay.classList.add('hidden');
   hidePrompt();
-  if (state.startedOnce) sfx.send();
+  if (state.startedOnce) sfx.play('pickup');
   if (document.pointerLockElement) document.exitPointerLock();
   return { ok: true, id, name: game.name, price: game.price, cover: game.art, looking: true };
 }
@@ -1450,6 +1451,7 @@ function putBackBox(relock = true) {
   if (!state.heldBox) { hideLookCardNoRelock(); return null; }
   const id = state.heldBox;
   state.tower?.shop.putBack(id);
+  if (state.startedOnce) sfx.play('pickup');
   hideLookCardNoRelock();
   if (!relock) return id;
   if (state.fallback) { sfx.start(); return id; }
@@ -1690,6 +1692,16 @@ function stepSim(dt) {
     if (state.startedOnce) {
       toast(pick(TANNOY_LINES), '', 4200);
       sfx.play('tannoy');
+    }
+  }
+
+  // Keyboard typing at a desk: a short typed burst from a worker who is typing on this floor.
+  if (!riding && state.startedOnce && simTime >= state.nextKeyAt) {
+    state.nextKeyAt = simTime + 0.5 + Math.random() * 0.6;
+    const typers = state.workers.filter((w) => w.typing && (w.spot.floor || 0) === state.floor);
+    if (typers.length) {
+      const w = typers[Math.floor(Math.random() * typers.length)];
+      sfx.play('keyboard', { x: w.spot.seatX, y: (w.spot.baseY || 0) + 1.3, z: w.spot.seatZ });
     }
   }
 
@@ -2389,6 +2401,9 @@ window.__office = {
     take(id) { return pickUpBox(id); },
     putBack() { return putBackBox(false); },
     closeLook() { return putBackBox(false); }
+  },
+  audio: {
+    play(name, pos = null) { sfx.play(name, pos); return sfx.debugState(); }
   },
   phones: {
     ring(index = 0, seed = null) { return state.phones ? state.phones.ring(index, seed) : null; },

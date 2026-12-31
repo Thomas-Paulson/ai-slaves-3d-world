@@ -1124,7 +1124,11 @@ function createLift(scene, sfx, api) {
     lift.fromY = lift.carY;
     lift.toY = FLOOR_BASE[lift.targetFloor];
     drawIndicator(FLOOR_SHORT[lift.targetFloor], lift.targetFloor > lift.currentFloor ? '↑ ' : '↓ ');
-    sfx?.play('liftMove', { x: LIFT.x, y: lift.carY + 1.0, z: LIFT.centerZ });
+    sfx?.play('liftMove', {
+      x: LIFT.x, y: lift.carY + 1.0, z: LIFT.centerZ,
+      direction: lift.targetFloor > lift.currentFloor ? 'up' : 'down',
+      duration: lift.moveDur
+    });
   }
 
   function arrive() {
