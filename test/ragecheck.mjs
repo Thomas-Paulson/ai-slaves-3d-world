@@ -1571,6 +1571,8 @@ async function main() {
     await bp.click('#buildBin');
     const binned = await bp.evaluate(() => { const o = window.__office; const i = o.build.info(); return { count: i.count, selectedId: i.selectedId, selHidden: document.getElementById('buildSelection').classList.contains('hidden'), hasBox: o.build.items().some((x) => x.kind === 'box'), open: i.open }; });
     check(binned.count === countBeforeBin - 1 && !binned.selectedId && binned.selHidden && !binned.hasBox && binned.open, 'Bin it removes the selected thing and keeps the tray open', JSON.stringify(binned));
+    const buildAudio = await bp.evaluate(() => window.__office.getExtras().audio.played);
+    check(buildAudio.includes('buildPlace') && buildAudio.includes('buildBin'), 'placing and binning a thing each play a small procedural sound', JSON.stringify(buildAudio));
 
     const agentItem = await bp.evaluate(() => { const o = window.__office; const a = o.build.agents()[0]; o.build.select(a.id); return a; });
     const agentSelUi = await bp.evaluate(() => ({ row: !document.getElementById('buildAgentRow').classList.contains('hidden'), input: document.getElementById('buildAgentName').value, name: document.getElementById('buildSelName').textContent, target: window.__office.getState().meeting.target }));
@@ -1715,6 +1717,43 @@ async function main() {
     check(errorsBuild.length === 0, 'desktop build page has no uncaught errors', errorsBuild.join(' | '));
     await bp.close();
     await buildCtx.close();
+
+    // ---------- 10a. Placed agent note box across a live feed refresh ----------
+    console.log('\n[10a] Placed agent note box stays open across a live feed refresh');
+    const feedBuild = {
+      updatedAt: new Date().toISOString(),
+      source: 'freebuff',
+      projects: [{ name: 'Feed Build A', chats: [{ id: 'fb1', title: 'Feed chat one', status: 'working' }] }]
+    };
+    const feedBuildCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await feedBuildCtx.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(feedBuild) }));
+    const errorsFeedBuild = [];
+    const fbp = await openGame(feedBuildCtx, pageUrl, errorsFeedBuild);
+    await waitFor(() => fbp.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'feed mode for build agent refresh test', 8000);
+    await fbp.evaluate(() => { const o = window.__office; o.debugFallback(); o.debugTeleport(0, 22, 0, 0); o.step(0.05); });
+    const fAgent = await fbp.evaluate(() => { const o = window.__office; const a = o.build.place('agent', -3, 18, { name: 'Remy' }); o.step(0.05); return { id: a.id, agentId: a.worker.id, workers: o.getState().workers }; });
+    await fbp.evaluate((id) => { window.__office.build.select(id); window.__office.build.talk(); }, fAgent.id);
+    await fbp.fill('#noteInput', 'Half typed mess');
+    const fOpen = await fbp.evaluate(() => ({ panelOpen: window.__office.getState().panelOpen, typed: document.getElementById('noteInput').value }));
+    feedBuild.projects = [{ name: 'Feed Build B', chats: [{ id: 'fb2', title: 'Feed chat two', status: 'done' }, { id: 'fb3', title: 'Feed chat three', status: 'waiting' }] }];
+    await fbp.evaluate(() => window.__office.debugRefresh());
+    const keptNew = await fbp.evaluate(() => { const o = window.__office; const s = o.getState(); return { panelOpen: s.panelOpen, title: document.getElementById('panelTitle').textContent, typed: document.getElementById('noteInput').value, workers: s.workers, agents: o.build.agents().length, before: s.workers }; });
+    await fbp.evaluate(() => window.__office.debugRefresh());
+    const keptSame = await fbp.evaluate(() => { const o = window.__office; const s = o.getState(); return { panelOpen: s.panelOpen, title: document.getElementById('panelTitle').textContent, typed: document.getElementById('noteInput').value, agents: o.build.agents().length }; });
+    check(fOpen.panelOpen && keptNew.panelOpen && keptNew.title === 'Remy' && keptNew.typed === 'Half typed mess' && keptNew.agents === 1 && keptNew.workers !== fAgent.workers, 'a live feed refresh with a new layout keeps the placed agent note box open and keeps the typed text', JSON.stringify({ fOpen, keptNew }));
+    check(keptSame.panelOpen && keptSame.title === 'Remy' && keptSame.typed === 'Half typed mess' && keptSame.agents === 1, 'a second live feed refresh with the same layout also keeps the placed agent note box open', JSON.stringify(keptSame));
+    await fbp.click('#sendNoteBtn');
+    const fSent = await fbp.evaluate(() => { const o = window.__office; const a = o.build.agents()[0]; const s = o.build.saved(); const sa = s && s.items.find((i) => i.kind === 'agent'); return { feedback: document.getElementById('noteFeedback').textContent, message: document.getElementById('panelMessage').textContent, reply: document.getElementById('panelReply').textContent, replyHidden: document.getElementById('panelReply').classList.contains('hidden'), agentNote: a.note, agentReply: a.reply, saved: sa }; });
+    check(/Note delivered to Remy\./.test(fSent.feedback) && fSent.message === 'Half typed mess' && fSent.reply.length > 0 && !fSent.replyHidden && fSent.agentNote === fSent.message && fSent.agentReply === fSent.reply && fSent.saved && fSent.saved.note === fSent.message && fSent.saved.reply === fSent.reply, 'the placed agent keeps its last note and reply in the panel and in the browser save', JSON.stringify(fSent));
+    await fbp.reload({ waitUntil: 'domcontentloaded' });
+    await fbp.waitForFunction(() => window.__office && window.__office.ready === true, null, { timeout: 30000 });
+    await waitFor(() => fbp.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'feed mode after build agent reload', 8000);
+    await fbp.evaluate(() => window.__office.step(0.05));
+    const fReload = await fbp.evaluate(() => { const o = window.__office; const a = o.build.agents()[0]; o.openDesk(a && a.agentId); const s = o.getState(); return { agent: a, panelOpen: s.panelOpen, title: document.getElementById('panelTitle').textContent, message: document.getElementById('panelMessage').textContent, reply: document.getElementById('panelReply').textContent, replyHidden: document.getElementById('panelReply').classList.contains('hidden') }; });
+    check(fReload.agent && fReload.agent.note === 'Half typed mess' && fReload.agent.reply === fSent.reply && fReload.panelOpen && fReload.title === 'Remy' && fReload.message === 'Half typed mess' && fReload.reply === fSent.reply && !fReload.replyHidden, 'after a reload the placed agent still shows its last note and reply', JSON.stringify(fReload));
+    check(errorsFeedBuild.length === 0, 'feed build page with a placed agent has no uncaught errors', errorsFeedBuild.join(' | '));
+    await fbp.close();
+    await feedBuildCtx.close();
 
     // ---------- 10b. Build tray on a phone viewport ----------
     console.log('\n[10b] Build tray on a phone (390x844 portrait, 844x390 landscape)');

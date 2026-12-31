@@ -396,6 +396,8 @@ export class BuildMode {
     });
     worker.root.rotation.y = rot || 0;
     worker.root.visible = floor === this.getFloor();
+    worker.lastNote = '';
+    worker.lastReply = '';
     return worker;
   }
 
@@ -436,6 +438,9 @@ export class BuildMode {
       item.ringRz = 0.56;
       worker.root.userData.buildItemId = id;
       if (opts.name !== undefined) this.applyAgentName(item, opts.name);
+      if (typeof opts.note === 'string') worker.lastNote = opts.note;
+      if (typeof opts.reply === 'string') worker.lastReply = opts.reply;
+      if (worker.lastNote) worker.lastMessage = worker.lastNote;
       if (Number.isFinite(Number(opts.deskX))) worker.spot.deskX = Number(opts.deskX);
       if (Number.isFinite(Number(opts.deskZ))) worker.spot.deskZ = Number(opts.deskZ);
       this.agents.set(worker.id, worker);
@@ -455,7 +460,10 @@ export class BuildMode {
     this.items.push(item);
     this.byId.set(id, item);
     if (opts.select !== false) this.select(id, true);
-    if (!opts.silent && this.sfx && this.sfx.send) this.sfx.send();
+    if (!opts.silent) {
+      if (this.sfx && this.sfx.play) this.sfx.play('buildPlace');
+      else if (this.sfx && this.sfx.send) this.sfx.send();
+    }
     if (!this.loading) this.save();
     if (typeof this.onPlace === 'function') this.onPlace(item);
     return item;
@@ -580,7 +588,8 @@ export class BuildMode {
     this.moveMode = false;
     if (typeof this.onBin === 'function') this.onBin(item);
     this.updateRing();
-    if (this.sfx && this.sfx.click) this.sfx.click();
+    if (this.sfx && this.sfx.play) this.sfx.play('buildBin');
+    else if (this.sfx && this.sfx.click) this.sfx.click();
     this.save();
     this.refreshUi();
     return { ok: true, id: item.id, kind: item.kind };
@@ -853,6 +862,8 @@ export class BuildMode {
           out.name = w.workerName;
           out.deskX = Number((Number(w.spot.deskX) || item.x).toFixed(4));
           out.deskZ = Number((Number(w.spot.deskZ) || item.z + 0.5).toFixed(4));
+          out.note = w.lastNote || '';
+          out.reply = w.lastReply || '';
         }
         return out;
       })
@@ -904,7 +915,8 @@ export class BuildMode {
         const floor = clamp(Math.round(Number(entry.floor) || 0), FLOOR_MIN, FLOOR_MAX);
         const rot = Number.isFinite(Number(entry.rot)) ? Number(entry.rot) : 0;
         const item = this.place(entry.kind, x, z, {
-          floor, rot, name: entry.name, deskX: entry.deskX, deskZ: entry.deskZ, select: false, silent: true
+          floor, rot, name: entry.name, deskX: entry.deskX, deskZ: entry.deskZ,
+          note: entry.note, reply: entry.reply, select: false, silent: true
         });
         if (item) loaded++;
       }
@@ -974,6 +986,8 @@ export class BuildMode {
       rot: Number(item.rot.toFixed(3)),
       deskX: w ? Number((Number(w.spot.deskX) || item.x).toFixed(2)) : null,
       deskZ: w ? Number((Number(w.spot.deskZ) || item.z + 0.5).toFixed(2)) : null,
+      note: w ? (w.lastNote || '') : '',
+      reply: w ? (w.lastReply || '') : '',
       visible: w ? (w.state === 'ragdoll' ? false : Boolean(w.root.visible)) : Boolean(item.group && item.group.visible),
       selected: item.id === this.selectedId,
       state: w ? w.state : ''
