@@ -31,7 +31,7 @@ The game polls the bridge every second for state and rebuilds the workers from i
 
 ### Send a note to a worker
 
-Walk up to a desk and press `E`. The desk panel opens. Type a short note and press **SEND NOTE**. The game posts it to the bridge (`/note`). The bridge queues it. The userscript on the matching site picks it up from `/notes` and types it into the real chat.
+Walk up to a worker and press `E`. The desk panel opens with the note box; a sleepy worker wakes at the same time. You can also walk up to a desk monitor and press `E`. Type a short note and press **SEND NOTE**. The game posts it to the bridge (`/note`). The bridge queues it. The userscript on the matching site picks it up from `/notes` and types it into the real chat.
 
 A note is delivered only when that exact chat is open and its message box is empty. The userscript never overwrites a draft. While a note waits, a small **OFFICE NOTE WAITING** badge shows in the bottom-right corner of the AI page. Demo notes go nowhere.
 
