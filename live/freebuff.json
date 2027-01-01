@@ -1,47 +1,23 @@
 {
-  "updatedAt": "2027-01-01T18:57:00Z",
+  "updatedAt": "2027-01-01T21:51:00Z",
   "source": "freebuff",
   "note": "Live Freebuff chat state, read by Buffy and written here on every wake. local true means the project runs on Thomas's own PC.",
   "projects": [
-    {
-      "name": "RM Pocket Lua Finder",
-      "local": false,
-      "chats": [
-        {
-          "id": "8217cafd",
-          "title": "ELRS finder sandbox: virtual field test",
-          "status": "done",
-          "updated": "2027-01-01T18:57:04.738Z"
-        }
-      ]
-    },
-    {
-      "name": "Liftoff Drone Lyrics Placer",
-      "local": true,
-      "chats": [
-        {
-          "id": "74652d89",
-          "title": "Install Plugin to Liftoff Directory",
-          "status": "done",
-          "updated": "2027-01-01T18:50:36.819Z"
-        }
-      ]
-    },
     {
       "name": "AI slaves 3d world",
       "local": false,
       "chats": [
         {
-          "id": "5bafa62e",
-          "title": "Direct Freebuff link: live read and send",
-          "status": "done",
-          "updated": "2027-01-01T18:08:59.810Z"
-        },
-        {
           "id": "c5dfec8c",
           "title": "AI slave office game",
           "status": "done",
-          "updated": "2027-01-01T18:03:47.370Z"
+          "updated": "2027-01-01T21:50:08.149Z"
+        },
+        {
+          "id": "5bafa62e",
+          "title": "Direct Freebuff link: live read and send",
+          "status": "done",
+          "updated": "2027-01-01T19:24:59.266Z"
         },
         {
           "id": "7afdd129",
@@ -84,6 +60,42 @@
           "title": "AI office bridge: Freebuff, Claude, ChatGPT link",
           "status": "done",
           "updated": "2027-01-01T06:28:42.705Z"
+        }
+      ]
+    },
+    {
+      "name": "Local Abliterated AI",
+      "local": true,
+      "chats": [
+        {
+          "id": "33ae062d",
+          "title": "Setting Up Local Abliterated AI Model",
+          "status": "working",
+          "updated": "2027-01-01T21:48:04.325Z"
+        }
+      ]
+    },
+    {
+      "name": "RM Pocket Lua Finder",
+      "local": false,
+      "chats": [
+        {
+          "id": "8217cafd",
+          "title": "ELRS finder sandbox: virtual field test",
+          "status": "done",
+          "updated": "2027-01-01T21:35:26.161Z"
+        }
+      ]
+    },
+    {
+      "name": "Liftoff Drone Lyrics Placer",
+      "local": true,
+      "chats": [
+        {
+          "id": "74652d89",
+          "title": "Install Plugin to Liftoff Directory",
+          "status": "done",
+          "updated": "2027-01-01T21:25:15.090Z"
         }
       ]
     },
