@@ -1,0 +1,49 @@
+name: github-activity
+
+# Collects real public GitHub activity for Thomas's repos every 15 minutes and writes
+# live/activity.json to main, where the published game page reads it.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: github-activity
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Collect real GitHub activity
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/collect-activity.mjs live/activity.json
+
+      - name: Write live/activity.json to main
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add live/activity.json
+          if git diff --cached --quiet; then
+            echo 'No activity change.'
+            exit 0
+          fi
+          git commit -m 'Update live GitHub activity'
+          git pull --rebase origin main
+          git push origin HEAD:main
