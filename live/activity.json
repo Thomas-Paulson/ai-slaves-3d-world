@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2027-01-01T01:29:42.307Z",
-  "collectedAt": "2027-01-01T01:29:42.307Z",
+  "updatedAt": "2027-01-01T08:52:57.964Z",
+  "collectedAt": "2027-01-01T08:52:57.964Z",
   "source": "github",
   "note": "Real GitHub activity from the public GitHub API, collected by the github-activity workflow every 15 minutes.",
   "repos": [
@@ -31,47 +31,47 @@
     {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "Publish the 3D office game (GitHub activity round: real GitHub activity fallback when the Freebuff feed is stale)",
+      "title": "Publish the 3D office game (phone screen round: fit the phone and tap a worker to open its note box)",
       "author": "github-actions[bot]",
-      "timestamp": "2027-01-01T01:28:00.000Z",
-      "sha": "b322ec699ffb3f32b3d868f18e8f5a58e8ba986f",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/b322ec699ffb3f32b3d868f18e8f5a58e8ba986f"
+      "timestamp": "2027-01-01T08:32:17.000Z",
+      "sha": "99c5fec16b473831645a18b18274c72db22aba5d",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/99c5fec16b473831645a18b18274c72db22aba5d"
     },
     {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "Pin publish-game to the GitHub activity round head",
+      "title": "Pin publish-game to the phone screen round head",
       "author": "Thomas-Paulson",
-      "timestamp": "2027-01-01T01:27:51.000Z",
-      "sha": "6b6c7c5c4d39f625073f224eb6ac2d228c53716e",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/6b6c7c5c4d39f625073f224eb6ac2d228c53716e"
+      "timestamp": "2027-01-01T08:31:49.000Z",
+      "sha": "c0e86ba826a988c72d1d71ce554734d5e3012c4d",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/c0e86ba826a988c72d1d71ce554734d5e3012c4d"
     },
     {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "Add the GitHub activity collection script and workflow",
-      "author": "Thomas-Paulson",
-      "timestamp": "2027-01-01T01:27:35.000Z",
-      "sha": "9ea029794cbd99f518e034f61ab7cb0cfd445756",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/9ea029794cbd99f518e034f61ab7cb0cfd445756"
-    },
-    {
-      "repo": "ai-slaves-3d-world",
-      "kind": "commit",
-      "title": "Refresh live/freebuff.json with current Freebuff chat state",
-      "author": "Thomas-Paulson",
-      "timestamp": "2027-01-01T01:08:38.000Z",
-      "sha": "dff90dbfad85d44c241c0dbe28cc582d01b77841",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/dff90dbfad85d44c241c0dbe28cc582d01b77841"
-    },
-    {
-      "repo": "ai-slaves-3d-world",
-      "kind": "commit",
-      "title": "Publish the 3D office game (basement round: local chats in a damp floor below the office)",
+      "title": "Publish the 3D office game (frame-rate work: batched static geometry, instanced workers, per-floor props)",
       "author": "github-actions[bot]",
-      "timestamp": "2027-01-01T01:06:33.000Z",
-      "sha": "84bd898d52e01e2ac8dbab1630af0b1be1b2fe73",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/84bd898d52e01e2ac8dbab1630af0b1be1b2fe73"
+      "timestamp": "2027-01-01T04:55:35.000Z",
+      "sha": "66a70568290456d22592c95f7580e53cf6726017",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/66a70568290456d22592c95f7580e53cf6726017"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Pin publish-game to the final frame-rate work head",
+      "author": "Thomas-Paulson",
+      "timestamp": "2027-01-01T04:55:10.000Z",
+      "sha": "7f5bae6fd352e4602299076f30aa18ae3f0a8c96",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/7f5bae6fd352e4602299076f30aa18ae3f0a8c96"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Publish the 3D office game (live play round: E on a worker opens the note box)",
+      "author": "github-actions[bot]",
+      "timestamp": "2027-01-01T03:19:27.000Z",
+      "sha": "0995eccf6cadbd3c56da7b1abd7f34facb2e1b82",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/0995eccf6cadbd3c56da7b1abd7f34facb2e1b82"
     },
     {
       "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
