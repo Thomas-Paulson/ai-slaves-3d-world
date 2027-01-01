@@ -506,19 +506,31 @@ async function main() {
       window.__opened = [];
       window.__realOpen = window.open;
       window.open = (u) => { window.__opened.push(String(u)); return {}; };
+      // Record every toast as it appears, so an unrelated later toast cannot hide this one.
+      const toastEl = document.getElementById('toast');
+      window.__toastLog = [];
+      const recordToast = () => {
+        const text = toastEl.textContent;
+        if (text && window.__toastLog[window.__toastLog.length - 1] !== text) window.__toastLog.push(text);
+      };
+      new MutationObserver(recordToast).observe(toastEl, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['class'] });
     }, launcherButton.point);
     await toolsPage.keyboard.press('e');
+    const launchToast = await waitFor(async () => {
+      const log = await toolsPage.evaluate(() => window.__toastLog || []);
+      return log.find((text) => /finished game/.test(text) && /own page/.test(text) && /new tab/.test(text)) || null;
+    }, 'the launch toast', 3000, 25);
     const launched = await toolsPage.evaluate(() => {
       const o = window.__office;
       window.open = window.__realOpen;
       delete window.__realOpen;
       o.step(0.2);
       const s = o.getState();
-      return { opened: window.__opened.slice(), launcher: s.launcher, toast: document.getElementById('toast').textContent, info: o.launcher.info() };
+      return { opened: window.__opened.slice(), launcher: s.launcher, toast: document.getElementById('toast').textContent, toastLog: window.__toastLog.slice(), info: o.launcher.info() };
     });
     check(launched.opened.length === 1 && launched.opened[0] === `${gameUrl}/index.html`, 'pressing E on the launcher opens the game\'s own page in a new tab', JSON.stringify(launched.opened));
     check(launched.launcher.last && launched.launcher.last.ok === true && launched.launcher.last.status === 'launched', 'the launcher records the launch and its status', JSON.stringify(launched.launcher.last));
-    check(/finished game/.test(launched.toast) && /own page/.test(launched.toast) && /new tab/.test(launched.toast), 'the launch toast says what it launches', launched.toast);
+    check(/finished game/.test(launchToast) && /own page/.test(launchToast) && /new tab/.test(launchToast), 'the launch toast says what it launches', launchToast);
     check(/own page/i.test(launched.info.screen.launches) && launched.info.screen.url === launched.launcher.target && launched.info.screen.status === 'launched', 'the wall screen shows what it launches, the page address and the launch status', JSON.stringify(launched.info.screen));
 
     const shopList = await toolsPage.evaluate(() => ({ games: window.__office.shop.games(), targets: window.__office.shop.targets(), info: window.__office.shop.info() }));
@@ -2202,6 +2214,299 @@ async function main() {
     check(errorsFresh.length === 0, 'the fresh Freebuff page has no console errors', errorsFresh.join(' | '));
     await freshPage.close();
     await freshCtx.close();
+
+    // ---------- 14. Small screen: phone 390x844 (touch) and desktop 1280x800 ----------
+    console.log('\n[14] Phone 390x844 (touch) and desktop 1280x800: layout edges, tap selection, E actions, floor view');
+    const screenUrl = process.env.BUFFY_TEST_LIVE_URL || pageUrl;
+    const screenAudit = async (page) => page.evaluate(() => {
+      const EDGE = 8;
+      const vw = innerWidth;
+      const vh = innerHeight;
+      const clipRect = (el) => {
+        const r = el.getBoundingClientRect();
+        let l = r.left;
+        let t = r.top;
+        let rr = r.right;
+        let b = r.bottom;
+        for (let a = el.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+          const cs = getComputedStyle(a);
+          if (!/(hidden|auto|scroll|clip)/.test(`${cs.overflowX} ${cs.overflowY}`)) continue;
+          const ar = a.getBoundingClientRect();
+          l = Math.max(l, ar.left);
+          t = Math.max(t, ar.top);
+          rr = Math.min(rr, ar.right);
+          b = Math.min(b, ar.bottom);
+        }
+        l = Math.max(l, 0);
+        t = Math.max(t, 0);
+        rr = Math.min(rr, vw);
+        b = Math.min(b, vh);
+        return { l, t, r: rr, b, w: rr - l, h: b - t };
+      };
+      const shown = (el) => {
+        const cs = getComputedStyle(el);
+        return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) !== 0;
+      };
+      const close = [];
+      for (const el of document.querySelectorAll('body *')) {
+        if (el.closest('#bubbles')) continue;
+        if (!shown(el)) continue;
+        const tag = el.tagName.toLowerCase();
+        const isControl = ['button', 'a', 'input', 'textarea', 'select'].includes(tag);
+        const ownText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+        if (!isControl && !ownText) continue;
+        const r = clipRect(el);
+        if (r.w <= 0 || r.h <= 0) continue;
+        const min = Math.min(r.l, r.t, vw - r.r, vh - r.b);
+        if (min < EDGE) close.push({ tag, id: el.id, cls: String(el.className || '').slice(0, 40), text: (el.textContent || '').trim().slice(0, 30), min: Number(min.toFixed(1)), r });
+      }
+      const beforeX = scrollX;
+      window.scrollTo(500, 0);
+      const scrolledX = scrollX;
+      window.scrollTo(beforeX, scrollY);
+      return { vw, vh, docScrollW: document.documentElement.scrollWidth, bodyScrollW: document.body.scrollWidth, scrolledX, close };
+    });
+    const checkScreen = async (label, viewport, touch) => {
+      const ctx = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch });
+      await ctx.route('**/live/freebuff.json*', (route) => route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ updatedAt: new Date().toISOString(), source: 'freebuff', projects: [] })
+      }));
+      const errs = [];
+      const page = await openGame(ctx, screenUrl, errs);
+      await waitFor(() => page.evaluate(() => {
+        const s = window.__office.getState();
+        return s.workers > 0 && s.floor === 0;
+      }), `workers on the ${label} screen`, 15000);
+      await waitFor(() => page.evaluate(() => {
+        const r = window.__office.getRenderInfo();
+        return r.frames > 0 && r.calls > 0;
+      }), `a rendered frame on the ${label} screen`, 20000);
+      await sleep(250);
+
+      const overlayLay = await screenAudit(page);
+      check(overlayLay.docScrollW <= overlayLay.vw && overlayLay.bodyScrollW <= overlayLay.vw && overlayLay.scrolledX === 0, `${label}: the start screen never scrolls sideways`, JSON.stringify({ doc: overlayLay.docScrollW, body: overlayLay.bodyScrollW, scrolledX: overlayLay.scrolledX, vw: overlayLay.vw }));
+      check(overlayLay.close.length === 0, `${label}: no control or text on the start screen sits under 8 px from the screen edge`, JSON.stringify(overlayLay.close));
+
+      if (touch) {
+        const startBox = await page.locator('#startBtn').boundingBox();
+        await page.touchscreen.tap(startBox.x + startBox.width / 2, startBox.y + startBox.height / 2);
+      } else {
+        await page.locator('#startBtn').click();
+      }
+      await waitFor(() => page.evaluate(() => window.__office.getState().playing === true), `play mode on the ${label} screen`, 5000);
+      await sleep(250);
+
+      const playLay = await screenAudit(page);
+      check(playLay.docScrollW <= playLay.vw && playLay.bodyScrollW <= playLay.vw && playLay.scrolledX === 0, `${label}: the office never scrolls sideways`, JSON.stringify({ doc: playLay.docScrollW, body: playLay.bodyScrollW, scrolledX: playLay.scrolledX, vw: playLay.vw }));
+      check(playLay.close.length === 0, `${label}: no control or text on the office screen sits under 8 px from the screen edge`, JSON.stringify(playLay.close));
+
+      const view = await page.evaluate((point) => {
+        const o = window.__office;
+        const s = o.getState();
+        const r = o.getRenderInfo();
+        const vw = innerWidth;
+        const vh = innerHeight;
+        return {
+          vw, vh, fov: s.camera.fov, aspect: s.camera.aspect, expectedFov: vw / vh < 0.75 ? 82 : 72,
+          canvas: r.canvas, cssW: document.getElementById('game').clientWidth, cssH: document.getElementById('game').clientHeight,
+          ahead: window.__projectPoint(point),
+          onScreen: window.__floorSamples.filter((q) => q && q.x >= 0 && q.x <= vw && q.y >= 0 && q.y <= vh).length,
+          floorTotal: window.__floorSamples.length
+        };
+      }, await page.evaluate(() => {
+        const s = window.__office.getState();
+        const cam = s.camera;
+        const yaw = s.player.yaw;
+        const floorY = cam.y - 1.68 + 0.05;
+        const point = [s.player.x - Math.sin(yaw) * 2.5, floorY, s.player.z - Math.cos(yaw) * 2.5];
+        const samples = [];
+        for (let d = 2.5; d <= 5.5; d += 1) {
+          for (let a = -0.4; a <= 0.401; a += 0.2) {
+            const ang = yaw + a;
+            samples.push([s.player.x - Math.sin(ang) * d, floorY, s.player.z - Math.cos(ang) * d]);
+          }
+        }
+        window.__projectPoint = (p) => {
+          const st = window.__office.getState();
+          const vw = innerWidth;
+          const vh = innerHeight;
+          const tan = Math.tan((st.camera.fov * Math.PI) / 360);
+          const y = st.player.yaw;
+          const pt = st.player.pitch;
+          const c = st.camera;
+          const fwd = [-Math.sin(y) * Math.cos(pt), Math.sin(pt), -Math.cos(y) * Math.cos(pt)];
+          const right = [Math.cos(y), 0, -Math.sin(y)];
+          const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
+          const v = [p[0] - c.x, p[1] - c.y, p[2] - c.z];
+          const xc = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
+          const yc = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+          const zc = v[0] * fwd[0] + v[1] * fwd[1] + v[2] * fwd[2];
+          if (zc <= 0.01) return null;
+          return { x: ((xc / (zc * tan * st.camera.aspect) + 1) / 2) * vw, y: ((1 - yc / (zc * tan)) / 2) * vh };
+        };
+        window.__floorSamples = samples.map((p) => window.__projectPoint(p));
+        return point;
+      }));
+      check(view.fov === view.expectedFov && Math.abs(view.aspect - view.vw / view.vh) < 0.001, `${label}: the camera keeps a full field of view for the screen shape`, JSON.stringify({ fov: view.fov, aspect: view.aspect }));
+      check(view.canvas.width > 0 && view.canvas.height > 0 && view.cssW === view.vw && view.cssH === view.vh, `${label}: the 3D canvas fills the screen with no crop`, JSON.stringify({ canvas: view.canvas, css: [view.cssW, view.cssH] }));
+      check(view.ahead && view.ahead.x >= 0 && view.ahead.x <= view.vw && view.ahead.y > view.vh * 0.35 && view.ahead.y < view.vh && view.onScreen >= 3, `${label}: the floor stays in view ahead of the player`, JSON.stringify({ ahead: view.ahead, onScreen: view.onScreen, total: view.floorTotal }));
+
+      const worker = await page.evaluate(() => {
+        const o = window.__office;
+        const s = o.getState();
+        const desks = o.getWorkerPositions().filter((x) => x.state === 'desk' && s.workerList.find((y) => y.id === x.id).floor === 0);
+        for (const desk of desks) {
+          o.debugTeleport(desk.torso[0], desk.torso[2] + 2.0, 0, 0);
+          o.debugLookAt(desk.torso[0], desk.torso[1], desk.torso[2]);
+          o.step(0.03);
+          const prompt = document.getElementById('prompt').textContent;
+          if (!/Talk to /.test(prompt)) continue;
+          const st = o.getState();
+          const wl = st.workerList.find((y) => y.id === desk.id);
+          return { id: desk.id, title: wl.title, prompt, rows: o.getSceneCounts(), screen: (() => {
+            const vw = innerWidth;
+            const vh = innerHeight;
+            const tan = Math.tan((st.camera.fov * Math.PI) / 360);
+            const yaw = st.player.yaw;
+            const pitch = st.player.pitch;
+            const cam = st.camera;
+            const fwd = [-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+            const right = [Math.cos(yaw), 0, -Math.sin(yaw)];
+            const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
+            const v = [desk.torso[0] - cam.x, desk.torso[1] - cam.y, desk.torso[2] - cam.z];
+            const xc = v[0] * right[0] + v[1] * right[1] + v[2] * right[2];
+            const yc = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+            const zc = v[0] * fwd[0] + v[1] * fwd[1] + v[2] * fwd[2];
+            return { x: ((xc / (zc * tan * st.camera.aspect) + 1) / 2) * vw, y: ((1 - yc / (zc * tan)) / 2) * vh };
+          })() };
+        }
+        return null;
+      });
+      check(Boolean(worker), `${label}: a desk worker stands in clear view on the ground floor`);
+      check(worker.rows && worker.rows['worker-bank'] && worker.rows['worker-bank'].meshes >= 9 && worker.rows['worker-bank'].tris > 0, `${label}: workers are drawn from the shared instanced body bank`, JSON.stringify(worker.rows['worker-bank']));
+
+      if (touch) {
+        await page.touchscreen.tap(worker.screen.x, worker.screen.y);
+        await waitFor(() => page.evaluate(() => window.__office.getState().panelOpen === true), `the note box from a tap on the ${label} worker`, 2000, 25);
+        const sel = await page.evaluate(() => {
+          const s = window.__office.getState();
+          const p = document.getElementById('panel');
+          const ni = document.getElementById('noteInput');
+          const tb = document.getElementById('talkBox');
+          const ts = document.getElementById('talkSendBtn');
+          const nir = ni.getBoundingClientRect();
+          const tbr = tb.getBoundingClientRect();
+          const tsr = ts.getBoundingClientRect();
+          return { panelOpen: s.panelOpen, workerId: s.panelWorkerId, title: document.getElementById('panelTitle').textContent, panelVisible: !p.classList.contains('hidden'), noteShown: nir.width > 0 && nir.height > 0, talkShown: !tb.classList.contains('hidden') && tbr.width > 0 && tbr.height > 0, talkBtnText: ts.textContent.trim(), talkBtnBox: tsr.width > 0 && tsr.height > 0 };
+        });
+        check(sel.panelOpen && sel.panelVisible && sel.workerId === worker.id, `${label}: a tap on the worker from the batched path selects that exact worker`, JSON.stringify({ got: sel.workerId, want: worker.id }));
+        check(sel.title === worker.title, `${label}: the note box belongs to the tapped worker`, sel.title);
+        check(sel.noteShown && sel.talkShown && sel.talkBtnText === 'SEND' && sel.talkBtnBox, `${label}: the tap opens the note box and the Talk button`, JSON.stringify({ noteShown: sel.noteShown, talkShown: sel.talkShown, btn: sel.talkBtnText }));
+        await page.evaluate(() => document.getElementById('talkSendBtn').scrollIntoView({ block: 'end' }));
+        await sleep(150);
+        const talkBox = await page.evaluate(() => {
+          const r = document.getElementById('talkSendBtn').getBoundingClientRect();
+          return { l: r.left, t: r.top, r: r.right, b: r.bottom, vw: innerWidth, vh: innerHeight };
+        });
+        check(talkBox.l >= 8 && talkBox.r <= talkBox.vw - 8 && talkBox.t >= 0 && talkBox.b <= talkBox.vh - 8, `${label}: the Talk button sits clear of the screen edges`, JSON.stringify(talkBox));
+        const panelLay = await screenAudit(page);
+        check(panelLay.close.length === 0, `${label}: no control or text in the note box sits under 8 px from the screen edge`, JSON.stringify(panelLay.close));
+        await page.locator('#panelClose').scrollIntoViewIfNeeded();
+        const closeBox = await page.locator('#panelClose').boundingBox();
+        await page.touchscreen.tap(closeBox.x + closeBox.width / 2, closeBox.y + closeBox.height / 2);
+        await waitFor(() => page.evaluate(() => window.__office.getState().panelOpen === false && window.__office.getState().playing === true), `play after closing the ${label} worker note box`, 3000);
+      } else {
+        check(worker.prompt.startsWith('E') && /Talk to /.test(worker.prompt), `${label}: aiming at the worker shows the E Talk prompt`, worker.prompt);
+        await page.keyboard.press('e');
+        await waitFor(() => page.evaluate(() => window.__office.getState().panelOpen === true), `the note box from E on the ${label} worker`, 2000, 25);
+        const sel = await page.evaluate(() => {
+          const s = window.__office.getState();
+          const ni = document.getElementById('noteInput');
+          const tb = document.getElementById('talkBox');
+          const ts = document.getElementById('talkSendBtn');
+          const nir = ni.getBoundingClientRect();
+          const tbr = tb.getBoundingClientRect();
+          const tsr = ts.getBoundingClientRect();
+          return { panelOpen: s.panelOpen, workerId: s.panelWorkerId, title: document.getElementById('panelTitle').textContent, noteShown: nir.width > 0 && nir.height > 0, talkShown: !tb.classList.contains('hidden') && tbr.width > 0 && tbr.height > 0, talkBtnText: ts.textContent.trim(), talkBtnBox: tsr.width > 0 && tsr.height > 0 };
+        });
+        check(sel.panelOpen && sel.workerId === worker.id && sel.title === worker.title, `${label}: E on the worker from the batched path opens that exact worker's note box`, JSON.stringify({ got: sel.workerId, want: worker.id }));
+        check(sel.noteShown && sel.talkShown && sel.talkBtnText === 'SEND' && sel.talkBtnBox, `${label}: E opens the note box and the Talk button`, JSON.stringify({ noteShown: sel.noteShown, talkShown: sel.talkShown, btn: sel.talkBtnText }));
+        const panelLay = await screenAudit(page);
+        check(panelLay.close.length === 0, `${label}: no control or text in the note box sits under 8 px from the screen edge`, JSON.stringify(panelLay.close));
+        await page.locator('#panelClose').click();
+        await waitFor(() => page.evaluate(() => window.__office.getState().panelOpen === false && window.__office.getState().playing === true), `play after closing the ${label} worker note box`, 3000);
+      }
+
+      const liftPrep = await page.evaluate(() => {
+        const o = window.__office;
+        if (o.getState().floor !== 0) o.debugFloor(0);
+        o.step(0.2);
+        o.debugTeleport(23.4, 23.6, 0, 0);
+        o.step(0.1);
+        return { floor: o.getState().floor, prompt: document.getElementById('prompt').textContent };
+      });
+      check(liftPrep.floor === 0 && /Take the lift to Lobby & Reception/.test(liftPrep.prompt), `${label}: the lift shows its action prompt`, liftPrep.prompt);
+      if (touch) {
+        check(/ACT/.test(liftPrep.prompt), `${label}: the prompt shows the ACT touch button`, liftPrep.prompt);
+        const actBox = await page.locator('#touchAct').boundingBox();
+        await page.touchscreen.tap(actBox.x + actBox.width / 2, actBox.y + actBox.height / 2);
+      } else {
+        await page.keyboard.press('e');
+      }
+      const ride = await page.evaluate(() => {
+        const o = window.__office;
+        for (let i = 0; i < 48; i++) {
+          o.step(0.25);
+          if (o.getState().floor === 1) break;
+        }
+        o.step(0.5);
+        const s = o.getState();
+        return { floor: s.floor, name: s.floorName };
+      });
+      check(ride.floor === 1 && ride.name === 'Lobby & Reception', `${label}: ${touch ? 'tapping ACT' : 'pressing E'} takes the lift to the lobby`, JSON.stringify(ride));
+
+      if (touch) {
+        const phonePrep = await page.evaluate(() => {
+          const o = window.__office;
+          o.debugFloor(0);
+          o.step(0.2);
+          o.debugTeleport(-6.2, 19.8, 0, 0);
+          const p = o.phones.states().find((x) => x.index === 0);
+          o.phones.ring(0, 1234);
+          o.step(0.25);
+          o.debugLookAt(p.at.x, p.at.y + 0.13, p.at.z);
+          o.step(0.05);
+          return { state: o.getState().phones.find((x) => x.index === 0).state, prompt: document.getElementById('prompt').textContent };
+        });
+        check(phonePrep.state === 'ringing' && /Answer/.test(phonePrep.prompt), `${label}: a ringing phone shows the Answer prompt`, phonePrep.prompt);
+        const actBox = await page.locator('#touchAct').boundingBox();
+        await page.touchscreen.tap(actBox.x + actBox.width / 2, actBox.y + actBox.height / 2);
+        const answered = await page.evaluate(() => {
+          const o = window.__office;
+          o.step(0.15);
+          return o.getState().phones.find((x) => x.index === 0).state;
+        });
+        check(answered === 'active', `${label}: tapping ACT answers the ringing phone`, answered);
+
+        await page.evaluate(() => { const o = window.__office; o.debugFloor(0); o.step(0.1); });
+        const buildBox = await page.locator('#touchBuild').boundingBox();
+        await page.touchscreen.tap(buildBox.x + buildBox.width / 2, buildBox.y + buildBox.height / 2);
+        await waitFor(() => page.evaluate(() => window.__office.build.isOpen() === true), `the build tray on the ${label} screen`, 2000, 25);
+        const buildLay = await screenAudit(page);
+        check(buildLay.close.length === 0, `${label}: no control or text in the build tray sits under 8 px from the screen edge`, JSON.stringify(buildLay.close));
+        const doneBox = await page.locator('#buildClose').boundingBox();
+        await page.touchscreen.tap(doneBox.x + doneBox.width / 2, doneBox.y + doneBox.height / 2);
+        await waitFor(() => page.evaluate(() => window.__office.build.isOpen() === false), `the build tray to close on the ${label} screen`, 2000, 25);
+      }
+
+      check(errs.length === 0, `${label}: the page has no uncaught errors`, errs.join(' | '));
+      await page.close();
+      await ctx.close();
+    };
+    await checkScreen('phone 390x844', { width: 390, height: 844 }, true);
+    await checkScreen('desktop 1280x800', { width: 1280, height: 800 }, false);
 
     console.log(`\nAll ${passed} checks passed.`);
   } catch (err) {

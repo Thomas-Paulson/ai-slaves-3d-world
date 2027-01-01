@@ -897,8 +897,16 @@ body.touch #game canvas { touch-action: none; }
 #touchAct { background: var(--orange); color: #fff; }
 
 @media (max-width: 760px) {
-  .controls { grid-template-columns: 1fr; }
+  .overlay { padding: 10px 10px 14px; }
+  .overlay-card { padding: 14px 14px 14px; }
+  .overlay-card h1 { margin: 6px 0 8px; font-size: 36px; }
+  .lede { font-size: 14px; margin: 4px auto 10px; }
+  .controls { grid-template-columns: 1fr; gap: 5px 8px; padding: 9px 10px; font-size: 11.5px; margin-bottom: 9px; }
+  .tool-note { font-size: 11.5px; margin-bottom: 10px; }
+  .overlay-note { margin-top: 9px; }
   #hintStrip { display: none; }
+  .stats { white-space: normal; max-width: 100%; font-size: 11px; padding: 5px 9px; }
+  .source-line { white-space: normal; max-width: 100%; text-align: center; }
   .slot { width: 76px; height: 72px; font-size: 10px; }
   .slot-icon { transform: scale(0.86); }
   #hotbar.many { gap: 4px; padding: 5px; }
