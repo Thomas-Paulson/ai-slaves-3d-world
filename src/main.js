@@ -145,6 +145,8 @@ const state = {
   lastBridgeError: '',
   dataSource: 'demo',
   feedUpdatedAt: 0,
+  feedSource: '',
+  feedCollectedAt: 0,
   nextFeedAt: 0,
   fps: 0,
   lastStatsAt: 0,
@@ -189,6 +191,7 @@ const BADGES = {
   'demo-wait': ['badge-wait', 'DEMO · WAITING FOR USERSCRIPT', 'The bridge is on, but no chats have reported yet. Demo office shown.'],
   live: ['badge-live', 'LIVE OFFICE', 'Real chats from your AI sites, through the local bridge.'],
   feed: ['badge-live', 'FREEBUFF LIVE', 'Real Freebuff chats from the live feed on this site.'],
+  activity: ['badge-live', 'GITHUB ACTIVITY', 'Real GitHub activity from the public GitHub API, collected every 15 minutes.'],
   lost: ['badge-lost', 'BRIDGE LOST · LAST OFFICE', 'The bridge stopped answering. Showing the last live office.']
 };
 
@@ -291,12 +294,22 @@ function formatAge(ms) {
   return `${h} h ago`;
 }
 
+function formatCollectedClock(ms) {
+  const d = new Date(Number.isFinite(ms) && ms > 0 ? ms : Date.now());
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${hh}:${mm} UTC`;
+}
+
 // One honest line that names the source of the workers and, for the live feed, how old it is.
 function updateSourceLine() {
   if (!dom.sourceLine) return;
   let text = 'Demo data, no live feed or bridge';
   if (state.badgeMode === 'feed') {
     text = `Freebuff live, updated ${formatAge(Date.now() - state.feedUpdatedAt)}`;
+  } else if (state.badgeMode === 'activity') {
+    const when = state.feedCollectedAt || state.feedUpdatedAt;
+    text = `Real GitHub activity, collected ${formatCollectedClock(when)} (${formatAge(Date.now() - when)})`;
   } else if (state.badgeMode === 'live') {
     const n = state.workers.length;
     const d = state.layout ? state.layout.departments.length : 0;
@@ -324,6 +337,9 @@ function updateOverlayNote() {
     note = 'Mouse capture was blocked here. Click the button again, or use the no-capture mode below: drag to look, F uses the tool.';
   } else if (state.badgeMode === 'feed') {
     note = `FREEBUFF LIVE: ${n} workers in ${d} departments. Source: Freebuff live feed, updated ${formatAge(Date.now() - state.feedUpdatedAt)}.`;
+  } else if (state.badgeMode === 'activity') {
+    const when = state.feedCollectedAt || state.feedUpdatedAt;
+    note = `REAL GITHUB ACTIVITY: ${n} workers in ${d} departments. Source: real GitHub activity collected ${formatCollectedClock(when)} (${formatAge(Date.now() - when)}).`;
   } else if (state.badgeMode === 'live') {
     note = `LIVE OFFICE: ${n} workers in ${d} departments. Source: this PC bridge.${state.pendingCount ? ` ${state.pendingCount} ${state.pendingCount === 1 ? 'note is' : 'notes are'} waiting for delivery.` : ''}`;
   } else if (state.badgeMode === 'demo-wait') {
@@ -626,16 +642,21 @@ async function refreshOffice(initial = false) {
       state.nextFeedAt = Date.now() + LIVE_FEED_REFRESH_MS;
       const feed = await fetchLiveFeed();
       if (feed.ok) {
+        const isActivity = feed.source === 'github';
         state.feedUpdatedAt = feed.updatedAt;
-        state.dataSource = 'feed';
+        state.feedSource = feed.source || 'freebuff';
+        state.feedCollectedAt = feed.collectedAt || feed.updatedAt;
+        state.dataSource = isActivity ? 'github' : 'feed';
         state.lastBridgeError = '';
         state.liveEver = true;
-        applyOffice({ projects: feed.projects, pendingCount: 0, error: '' }, 'feed');
+        applyOffice({ projects: feed.projects, pendingCount: 0, error: '' }, isActivity ? 'activity' : 'feed');
         return;
       }
-      // The feed is off, missing or empty. Fall through to the bridge, then demo.
+      // The feed is off, stale, missing or empty, and activity is off too. Fall through to the bridge, then demo.
       state.feedUpdatedAt = 0;
-    } else if (state.badgeMode === 'feed') {
+      state.feedSource = '';
+      state.feedCollectedAt = 0;
+    } else if (state.badgeMode === 'feed' || state.badgeMode === 'activity') {
       updateSourceLine();
       return;
     }
@@ -643,7 +664,7 @@ async function refreshOffice(initial = false) {
     // 2. This PC bridge, then 3. the demo office.
     const res = await fetchOffice();
     if (!res.reachable) {
-      if (initial || state.badgeMode === 'feed') {
+      if (initial || state.badgeMode === 'feed' || state.badgeMode === 'activity') {
         state.dataSource = 'demo';
         state.lastBridgeError = res.error || '';
         applyOffice(demoOffice(), 'demo');
@@ -1283,8 +1304,8 @@ async function handleSendNote() {
     sfx.error();
     return;
   }
-  if (state.badgeMode === 'feed') {
-    dom.noteFeedback.textContent = 'The Freebuff live feed is read-only. Notes need this PC bridge and the userscript.';
+  if (state.badgeMode === 'feed' || state.badgeMode === 'activity') {
+    dom.noteFeedback.textContent = state.badgeMode === 'feed' ? 'The Freebuff live feed is read-only. Notes need this PC bridge and the userscript.' : 'The GitHub activity feed is read-only. Notes need this PC bridge and the userscript.';
     dom.noteFeedback.className = 'note-feedback bad';
     sfx.error();
     return;
@@ -1491,8 +1512,8 @@ async function pressMeetingButton(key) {
     sfx.error();
     return { ok: false, reason: 'demo', error, chatId: worker.chatId, text: btn.label };
   }
-  if (state.badgeMode === 'feed') {
-    const error = 'The Freebuff live feed is read-only. Meeting messages need this PC bridge and the userscript.';
+  if (state.badgeMode === 'feed' || state.badgeMode === 'activity') {
+    const error = state.badgeMode === 'feed' ? 'The Freebuff live feed is read-only. Meeting messages need this PC bridge and the userscript.' : 'The GitHub activity feed is read-only. Meeting messages need this PC bridge and the userscript.';
     toast(error, 'bad', 4200);
     sfx.error();
     return { ok: false, reason: 'feed', error, chatId: worker.chatId, text: btn.label };
@@ -2363,6 +2384,8 @@ window.__office = {
       source: state.dataSource,
       sourceLine: dom.sourceLine ? dom.sourceLine.textContent : '',
       feedUpdatedAt: state.feedUpdatedAt,
+      feedSource: state.feedSource,
+      feedCollectedAt: state.feedCollectedAt,
       feedRefreshMs: LIVE_FEED_REFRESH_MS,
       projects: (state.layout?.departments || []).map((d) => ({ name: d.name, site: d.site, chats: d.spotIds.length, overflow: d.overflow, floor: d.floor, room: d.room })),
       rooms: (state.layout?.departments || []).map((d) => ({ name: d.name, floor: d.floor, room: d.room, cx: d.centerX, cz: d.centerZ, width: d.width, depth: d.depth })),

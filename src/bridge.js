@@ -4,7 +4,10 @@ export const BRIDGE_URL = (params.get('bridge') || window.BUFFY_BRIDGE_URL || 'h
 export const FORCE_DEMO = params.get('demo') === '1';
 // The live Freebuff feed sits next to the game page, so the same relative path works on Pages and on localhost.
 export const LIVE_FEED_PATH = 'live/freebuff.json';
+export const LIVE_ACTIVITY_PATH = 'live/activity.json';
 export const LIVE_FEED_REFRESH_MS = 30000;
+// A Freebuff feed older than this falls back to live/activity.json (real GitHub activity).
+export const LIVE_FEED_MAX_AGE_MS = 60 * 60 * 1000;
 
 // Direct Link: a Freebuff Site that reads and sends through Freebuff's own API.
 // On a Freebuff Site (.freebuff.site) the game is served by the same Worker, so it uses the
@@ -191,10 +194,76 @@ export async function sendAction({ action, chatId, text, preset, model, effort }
   }
 }
 
-/** Read the live Freebuff chat feed from this site. Never throws. */
+// Turn real GitHub activity entries into office projects: one department per repo,
+// commits are finished workers (done) and open issues / pull requests are still working.
+export function activityToProjects(data) {
+  const entries = Array.isArray(data && data.entries) ? data.entries : [];
+  const byRepo = new Map();
+  entries.forEach((entry, index) => {
+    if (!entry || typeof entry !== 'object') return;
+    const repo = String(entry.repo || '').trim();
+    const kind = String(entry.kind || '').toLowerCase();
+    const title = String(entry.title || '').split(/\r?\n/)[0].trim();
+    const timestamp = String(entry.timestamp || entry.updatedAt || '');
+    if (!repo || !['commit', 'issue', 'pr'].includes(kind) || !title || !Number.isFinite(Date.parse(timestamp))) return;
+    if (!byRepo.has(repo)) byRepo.set(repo, []);
+    const key = kind === 'commit'
+      ? (String(entry.sha || '').slice(0, 12) || String(index))
+      : (Number(entry.number) ? `${kind}-${Number(entry.number)}` : String(entry.url || index));
+    byRepo.get(repo).push({
+      id: `${kind}:${key}`,
+      title,
+      status: kind === 'commit' ? 'done' : 'working',
+      lastMessage: String(entry.message || title),
+      url: String(entry.url || ''),
+      active: false,
+      local: false,
+      updated: new Date(timestamp).toISOString(),
+      reports: []
+    });
+  });
+  return [...byRepo.entries()].map(([repo, chats]) => ({
+    id: `github:${repo}`,
+    name: repo,
+    site: 'github',
+    siteLabel: 'GitHub',
+    local: false,
+    chats
+  }));
+}
+
+/** Read real GitHub activity from live/activity.json. Never throws. */
+async function fetchActivityFeed() {
+  try {
+    const base = new URL(LIVE_ACTIVITY_PATH, document.baseURI);
+    base.searchParams.set('t', String(Date.now()));
+    const res = await fetchWithTimeout(base.href, {}, 2500);
+    if (!res.ok) throw new Error(`Activity feed answered ${res.status}`);
+    const data = await res.json();
+    if (!data || typeof data !== 'object') throw new Error('Activity feed is not valid JSON.');
+    const projects = activityToProjects(data);
+    if (!projects.length) throw new Error('Activity feed has no entries.');
+    const collected = Date.parse(data.collectedAt || data.updatedAt || '');
+    const updatedAt = Number.isFinite(collected) ? collected : Date.now();
+    return {
+      ok: true,
+      source: 'github',
+      label: 'GitHub',
+      projects,
+      updatedAt,
+      collectedAt: updatedAt,
+      error: ''
+    };
+  } catch (err) {
+    return { ok: false, projects: [], updatedAt: 0, error: err && err.message ? err.message : 'Activity feed is off.' };
+  }
+}
+
+/** Read the live Freebuff chat feed from this site. If it is older than 60 minutes, use real GitHub activity instead. Never throws. */
 export async function fetchLiveFeed() {
   if (DIRECT_MODE) return fetchDirectOffice();
   if (FORCE_DEMO) return { ok: false, projects: [], updatedAt: 0, error: 'Demo mode is on.' };
+  let staleError = '';
   try {
     // A time stamp also gets past caches that hold on to the file for a few minutes.
     const base = new URL(LIVE_FEED_PATH, document.baseURI);
@@ -209,19 +278,30 @@ export async function fetchLiveFeed() {
       site: (p && p.site) || source,
       siteLabel: (p && p.siteLabel) || 'Freebuff'
     })));
-    if (!projects.length) return { ok: false, projects: [], updatedAt: 0, error: 'Live feed has no chats.' };
     const parsed = Date.parse(data.updatedAt || '');
-    return {
-      ok: true,
-      source,
-      label: 'Freebuff',
-      projects,
-      updatedAt: Number.isFinite(parsed) ? parsed : Date.now(),
-      error: ''
-    };
+    if (projects.length) {
+      const fresh = Number.isFinite(parsed) && (Date.now() - parsed) <= LIVE_FEED_MAX_AGE_MS;
+      if (fresh) {
+        return {
+          ok: true,
+          source,
+          label: 'Freebuff',
+          projects,
+          updatedAt: parsed,
+          error: ''
+        };
+      }
+      staleError = 'Live feed is older than 60 minutes.';
+    } else {
+      staleError = 'Live feed has no chats.';
+    }
   } catch (err) {
-    return { ok: false, projects: [], updatedAt: 0, error: err && err.message ? err.message : 'Live feed is off.' };
+    staleError = err && err.message ? err.message : 'Live feed is off.';
   }
+  // The Freebuff feed is stale, missing or empty. Try real GitHub activity next.
+  const activity = await fetchActivityFeed();
+  if (activity.ok) return activity;
+  return { ok: false, projects: [], updatedAt: 0, error: `${staleError} ${activity.error}`.trim() };
 }
 
 /** Ask the bridge for the live office. Never throws. */

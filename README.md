@@ -2,7 +2,7 @@
 
 A funny first-person 3D office for your real AI chats. You are Thomas. Every AI chat is a worker at a desk. The worker's CRT screen and desk panel show the real chat title and status: `WORKING`, `WAITING`, `DONE`, `FAILED` or `IDLE`. Every project (game) gets its own room with glass walls and a big wall screen that shows that project. Every desk has a sign with the worker's name and job.
 
-The live Freebuff chat state comes from a file in the repo (`live/freebuff.json`). The game reads it straight from the site, so your real Freebuff chats show on the public site **with your PC off**. Fake "demo" workers are shown only when that file and the local bridge both have nothing, and the screen says **DEMO OFFICE** when that happens.
+The live Freebuff chat state comes from a file in the repo (`live/freebuff.json`). The game reads it straight from the site, so your real Freebuff chats show on the public site **with your PC off**. If that file is older than 60 minutes, the game falls back to `live/activity.json`: real GitHub activity (commits, open issues and open pull requests) collected every 15 minutes by a GitHub Actions workflow with no extra secrets. Fake "demo" workers are shown only when the feed, the GitHub activity file and the local bridge all have nothing, and the screen says **DEMO OFFICE** when that happens.
 
 The building has three floors: **Operations** (cubicle hall and Boss Buffy), **Lobby & Reception**, and **Break Room & Print**. A lift connects them. The ground floor has **corridor signs**, a big central **game launcher screen** that opens the finished game, and a small **Game Shop** with boxed games you can pick up and look at. The Lobby has a **Meeting Room** with five buttons that post a preset message to a worker's chat, and the Break Room floor has an **Armory** with a baseball bat and a cartoon gun you can take off the wall. Every desk has a **glowing PC tower** (its light pulses gently), a **small plant**, a **keyboard** and a **coffee cup**, and every worker **types at the desk and sips coffee now and then**. The break area on the Break Room floor has a **couch**, a **vending machine** and a **water cooler**. Desk phones ring, 18 golden eggs are hidden around the floors, and there are four harmless starter tools: whip, newspaper, spray and stamp.
 
@@ -114,6 +114,16 @@ On a phone or touch screen: use the left stick to walk, drag on the picture to l
 
 The file `live/freebuff.json` holds the live Freebuff chat state. **Buffy refreshes this file on every wake**, reading it from Thomas's real Freebuff chats and writing it to the repo. You do not need to run anything for the Freebuff feed.
 
+### GitHub activity fallback (no PC, never stale)
+
+`live/freebuff.json` is always the first choice. When its `updatedAt` is older than **60 minutes** (or the file is missing or empty), the game reads `live/activity.json` instead. A GitHub Actions workflow (`.github/workflows/github-activity.yml`) runs every **15 minutes** (and on `workflow_dispatch`), runs `scripts/collect-activity.mjs` with the default workflow token (`GITHUB_TOKEN`, no extra secrets), and commits the result to `live/activity.json` on `main`.
+
+- The script reads the public GitHub API for Thomas's repos: recent commits, open issues and open pull requests. Private or missing repos return nothing and are skipped without failing the run.
+- Each entry has `repo`, `kind` (`commit`, `issue` or `pr`), `title` (the commit message first line or the real issue/PR title), `author` and a real ISO `timestamp`.
+- In the office, one repository is one department. A commit is a worker with status `done`, with the real commit message on the desk. An open issue or pull request is a worker with status `working`, with the real title.
+- The header line says **Real GitHub activity, collected HH:MM UTC (… ago)**, the badge says **GITHUB ACTIVITY**, and the start overlay names real GitHub activity and the collection time. No made-up activity is shown.
+- Fallback order: fresh `live/freebuff.json` → `live/activity.json` → local bridge → demo office.
+
 The game fetches `live/freebuff.json` with a relative path, next to the page itself. That works on GitHub Pages and on `http://localhost:3000` alike. It fetches once on load and then every **30 seconds**.
 
 - When the file loads, the office is rebuilt from it: one department per project, one worker per chat. The real chat title shows on the screen and desk panel, and the real status shows as `WORKING`, `WAITING`, `DONE`, `FAILED` or `IDLE`.
@@ -198,7 +208,7 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **479 items**, including:
+`npm run check` checks the syntax of the launchers, servers, collection script, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **498 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
 - the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
@@ -220,6 +230,7 @@ npm test
 - a note typed at a desk reaching `/notes` for the right chat, and `/note-result` marking it failed then sent;
 - Talk: the worker panel has a Talk box and **SEND** on desktop and phone (big touch sizes on the phone); pressing Send posts the exact typed words to `POST /api/action` with `action: "message"`, the chat id and `preset: "free"`, and carries the office key; a failed send shows the **Not sent.** line, keeps the words and shows no tick; a successful send shows **Sent ✓**; the worker's reply from the feed is shown under **Worker:**; the panel, typed draft, sent words and reply survive a feed refresh (with a changed layout and with the same layout); a whip and a PROMOTED stamp still post `whip` and `promote` through the same route; with no link, Talk calls no route and says it did not send;
 - basement: a feed with a local project puts every local chat in the basement and none in a department room, while the upstairs project keeps its room; the basement worker count matches the local chats in the feed; every basement worker keeps a desk sign, and the tag shows the hours since that chat last moved; every basement monitor faces away from its worker with its glow on the wall behind the desk; the basement room is damp, dirty and dim (low ceiling, puddles, stains, pipes, drip, cable, boiler and fuse box); the lift panel lists all four floors and rides down to the basement (`FLOOR B · BASEMENT`), then the panel on the basement shows every floor and rides back up to Operations; and a whip in the basement knocks the same worker ragdoll over and the worker gets back up to its desk;
+- GitHub activity fallback: the workflow file exists with a 15-minute schedule, `workflow_dispatch`, the workflow token and the collection script, and the script reads commits, issues and pull requests from the GitHub API; with a stale `live/freebuff.json` and fresh `live/activity.json` the page shows GitHub workers in repo departments (commit = done, issue/PR = working, real titles on desks), the **GITHUB ACTIVITY** badge and the real header line with the collection time, with no stale Freebuff chats and no console errors; with a fresh `live/freebuff.json` the page shows all 18 Freebuff chats in 9 projects exactly as before and ignores the activity file;
 - the userscript parsing and starting without errors, with one `ADAPTERS` object at the top;
 - the game checks: tools, ragdolls, lift, phones, golden eggs, touch controls at phone sizes.
 
@@ -232,7 +243,10 @@ The first time, run `npx playwright install chromium` if the browser is missing.
 | `start.mjs` | `npm start`: runs the game server and the bridge together. |
 | `server.mjs` | Static game server on port 3000. |
 | `bridge.mjs` | Local bridge on port 7777 with the routes above and the status page. |
-| `live/freebuff.json` | Live Freebuff chat state, refreshed by Buffy on every wake. The game reads it from the site. |
+| `live/freebuff.json` | Live Freebuff chat state, refreshed by Buffy on every wake. The game reads it from the site first. |
+| `live/activity.json` | Real GitHub activity written every 15 minutes by the `github-activity` workflow; the fallback when `live/freebuff.json` is older than 60 minutes. |
+| `scripts/collect-activity.mjs` | Collects real commits, open issues and open pull requests for Thomas's repos from the public GitHub API into `live/activity.json`. |
+| `.github/workflows/github-activity.yml` | Runs the collection script every 15 minutes (and on `workflow_dispatch`) with the workflow token and writes `live/activity.json` to `main`. |
 | `src/bridge.js` | Game side: reads the live feed every 30 seconds (or `/api/office` from the Direct Link site), polls the bridge `/state` every second, posts `/note`, sends Direct Link actions (`sendAction`: whip, promote, message) to `/api/action`, holds the demo office. |
 | `src/reports.js` | Worker names and jobs for the desk signs, report data from each chat, the report picture and report date/status helpers. |
 | `src/main.js` | Game loop, input, tools, desk panel, meeting buttons, armory pickups, launcher screen, Game Shop look card, build mode hooks, badge. |
