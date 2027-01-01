@@ -2004,6 +2004,84 @@ async function main() {
     await nlp.close();
     await noLinkCtx.close();
 
+    // ---------- 11b. Link gate: whip and Talk print a plain line and disable their buttons when Direct Link is signed out ----------
+    console.log('\n[11b] Link gate: whip and Talk need a signed-in Direct Link');
+    const gateLineText = 'Sign in with Connect Freebuff to use whip and Talk';
+
+    // Signed out: the feed loads once, then every later office call says the link is not signed in.
+    const gateFeed = { updatedAt: new Date().toISOString(), source: 'freebuff', projects: [{ name: 'Gate Project', chats: [{ id: 'gate-1', title: 'Gate chat', status: 'working', lastMessage: 'Ready.' }] }] };
+    const gateActionCalls = [];
+    let gateOfficeCalls = 0;
+    const gateCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await gateCtx.route('**/api/office*', (route) => {
+      gateOfficeCalls++;
+      if (gateOfficeCalls === 1) return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, projects: gateFeed.projects, updatedAt: gateFeed.updatedAt }) });
+      return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, reachable: false, needsLogin: true, error: 'Not connected to Freebuff yet.', projects: [] }) });
+    });
+    await gateCtx.route('**/api/action*', (route) => { gateActionCalls.push(route.request().postData() || ''); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }); });
+    const errorsGate = [];
+    const gp = await openGame(gateCtx, `${gameUrl}/?direct=${encodeURIComponent(gameUrl)}&directkey=gatekey`, errorsGate);
+    await waitFor(() => gp.evaluate(() => window.__office.getState().badgeMode === 'feed' && window.__office.getState().workers === 1), 'the gate office from the action site', 12000);
+    const gateWorkerId = await gp.evaluate(() => window.__office.getState().workerList[0].id);
+    await gp.evaluate((id) => window.__office.openDesk(id), gateWorkerId);
+    await waitFor(() => gp.evaluate(() => !document.getElementById('linkGateLine').classList.contains('hidden')), 'the signed-out sign-in line on the panel', 5000);
+    const gateOut = await gp.evaluate(() => {
+      const line = document.getElementById('linkGateLine');
+      const send = document.getElementById('talkSendBtn');
+      const whip = document.querySelector('.slot[data-tool="whip"]');
+      const lr = line.getBoundingClientRect();
+      return {
+        text: line.textContent.trim(),
+        shown: !line.classList.contains('hidden') && lr.width > 0 && lr.height > 0,
+        sameRow: line.parentElement === send.parentElement,
+        sendDisabled: send.disabled,
+        whipDisabled: whip.disabled
+      };
+    });
+    check(gateOut.shown && gateOut.text === gateLineText && gateOut.sameRow, 'signed out: the panel shows the plain sign-in line with the Talk and whip buttons', JSON.stringify(gateOut));
+    check(gateOut.sendDisabled && gateOut.whipDisabled, 'signed out: the Talk button and the whip button stay disabled', JSON.stringify({ send: gateOut.sendDisabled, whip: gateOut.whipDisabled }));
+    const gateSend = await gp.evaluate(() => { const b = document.getElementById('talkSendBtn'); b.click(); return { disabled: b.disabled, feedback: document.getElementById('talkFeedback').textContent }; });
+    await gp.evaluate((id) => window.__office.hitWorker(id, 'whip'), gateWorkerId);
+    await sleep(600);
+    const gateAttempts = await gp.evaluate(() => ({ line: document.getElementById('linkGateLine').textContent.trim(), shown: !document.getElementById('linkGateLine').classList.contains('hidden') }));
+    check(gateActionCalls.length === 0 && gateSend.disabled && gateAttempts.shown && gateAttempts.line === gateLineText, 'signed out: a Talk click and a whip tap call no action route and keep the line on screen', JSON.stringify({ calls: gateActionCalls.length, send: gateSend, line: gateAttempts }));
+    await gp.close();
+    await gateCtx.close();
+
+    // Signed in: the line stays hidden and both buttons stay enabled and working.
+    const signedFeed = { updatedAt: new Date().toISOString(), source: 'freebuff', projects: [{ name: 'Signed In Project', chats: [{ id: 'si-1', title: 'Signed in chat', status: 'working', lastMessage: 'Hello.' }] }] };
+    const signedActionCalls = [];
+    const signedCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await signedCtx.route('**/api/office*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, projects: signedFeed.projects, updatedAt: signedFeed.updatedAt }) }));
+    await signedCtx.route('**/api/action*', async (route) => {
+      const req = route.request();
+      let body = {};
+      try { body = JSON.parse(req.postData() || '{}'); } catch { body = {}; }
+      signedActionCalls.push(body.action);
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, action: body.action, chatId: body.chatId, preset: 'free' }) });
+    });
+    const errorsSignedIn = [];
+    const sp = await openGame(signedCtx, `${gameUrl}/?direct=${encodeURIComponent(gameUrl)}&directkey=signedkey`, errorsSignedIn);
+    await waitFor(() => sp.evaluate(() => window.__office.getState().badgeMode === 'feed' && window.__office.getState().workers === 1), 'the signed-in office', 12000);
+    const signedWorkerId = await sp.evaluate(() => window.__office.getState().workerList[0].id);
+    await sp.evaluate((id) => window.__office.openDesk(id), signedWorkerId);
+    await waitFor(() => sp.evaluate(() => window.__office.getState().panelOpen === true), 'the signed-in desk panel', 3000);
+    await sleep(400);
+    const signedGate = await sp.evaluate(() => ({
+      lineHidden: document.getElementById('linkGateLine').classList.contains('hidden'),
+      sendDisabled: document.getElementById('talkSendBtn').disabled,
+      whipDisabled: document.querySelector('.slot[data-tool="whip"]').disabled
+    }));
+    check(signedGate.lineHidden && !signedGate.sendDisabled && !signedGate.whipDisabled, 'signed in: the sign-in line stays hidden and the Talk and whip buttons stay enabled', JSON.stringify(signedGate));
+    await sp.locator('#talkInput').fill('Signed in talk.');
+    await sp.locator('#talkSendBtn').click();
+    await waitFor(() => sp.evaluate(() => document.getElementById('talkFeedback').textContent.includes('✓')), 'the signed-in Talk send', 5000);
+    await sp.evaluate((id) => window.__office.hitWorker(id, 'whip'), signedWorkerId);
+    await waitFor(() => signedActionCalls.includes('whip'), 'the signed-in whip send', 5000);
+    check(signedActionCalls.includes('message') && signedActionCalls.includes('whip'), 'signed in: Talk and whip still post to the action route', JSON.stringify(signedActionCalls));
+    await sp.close();
+    await signedCtx.close();
+
     // Phone layout: big Talk box and Send button, touch send, reply after refresh.
     const phoneFeed = { updatedAt: new Date().toISOString(), source: 'freebuff', projects: [{ name: 'Talk Phone', chats: [{ id: 'tp-1', title: 'Phone talk chat', status: 'working', lastMessage: 'Ready on the phone.' }] }] };
     const phoneRequests = [];
@@ -2038,7 +2116,7 @@ async function main() {
     check(phoneAfter.panelOpen && phoneAfter.title === 'Phone talk chat' && phoneAfter.sent === phoneText && phoneAfter.reply === 'Will do, boss.', 'the phone keeps the sent words and shows the worker reply after a feed refresh', JSON.stringify(phoneAfter));
     await tpp.close();
     await talkPhoneCtx.close();
-    check(errorsTalk.length === 0 && errorsNoLink.length === 0 && errorsTalkPhone.length === 0, 'the Talk pages have no uncaught errors', [...errorsTalk, ...errorsNoLink, ...errorsTalkPhone].join(' | '));
+    check(errorsTalk.length === 0 && errorsNoLink.length === 0 && errorsTalkPhone.length === 0 && errorsGate.length === 0 && errorsSignedIn.length === 0, 'the Talk pages have no uncaught errors', [...errorsTalk, ...errorsNoLink, ...errorsTalkPhone, ...errorsGate, ...errorsSignedIn].join(' | '));
 
     // ---------- 12. Basement: local (on-computer) chats in a damp basement ----------
     console.log('\n[12] Basement: local chats on a damp floor below the office');

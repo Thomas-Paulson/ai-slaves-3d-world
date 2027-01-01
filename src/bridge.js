@@ -155,20 +155,36 @@ async function fetchDirectOffice() {
   try {
     const res = await directRequest('/api/office', {}, 12000);
     const data = await res.json().catch(() => ({}));
-    if (data && data.needsLogin) return { ok: false, projects: [], updatedAt: 0, error: data.error || 'Direct Link needs a Freebuff sign-in.' };
+    if (data && (data.needsLogin || data.needsSignIn)) return { ok: false, projects: [], updatedAt: 0, link: 'signed-out', error: data.error || 'Direct Link needs a Freebuff sign-in.' };
     if (data && data.reachable === false) return { ok: false, projects: [], updatedAt: 0, error: data.error || 'Direct Link could not read Freebuff.' };
-    if (data && data.error === 'unauthorized') return { ok: false, projects: [], updatedAt: 0, error: 'Office key missing or wrong. Open /control on this site, connect Freebuff, then open the game again.' };
+    if (data && data.error === 'unauthorized') return { ok: false, projects: [], updatedAt: 0, link: 'signed-out', error: 'Office key missing or wrong. Open /control on this site, connect Freebuff, then open the game again.' };
     if (!res.ok && !Array.isArray(data.projects)) throw new Error(data.message || data.error || `Direct Link answered ${res.status}`);
     const projects = normalizeProjects((Array.isArray(data.projects) ? data.projects : []).map((p) => ({
       ...p,
       site: (p && p.site) || 'freebuff',
       siteLabel: (p && p.siteLabel) || 'Freebuff'
     })));
-    if (!projects.length) return { ok: false, projects: [], updatedAt: 0, error: 'Direct Link has no chats.' };
+    if (!projects.length) return { ok: false, projects: [], updatedAt: 0, link: 'signed-in', error: 'Direct Link has no chats.' };
     const parsed = Date.parse(data.updatedAt || '');
-    return { ok: true, source: 'freebuff', label: 'Freebuff', projects, updatedAt: Number.isFinite(parsed) ? parsed : Date.now(), error: '' };
+    return { ok: true, source: 'freebuff', label: 'Freebuff', projects, updatedAt: Number.isFinite(parsed) ? parsed : Date.now(), link: 'signed-in', error: '' };
   } catch (err) {
     return { ok: false, projects: [], updatedAt: 0, error: err && err.message ? err.message : 'Direct Link is unreachable.' };
+  }
+}
+
+/** Check the Direct Link sign-in state before a whip or a Talk send. Returns 'signed-in', 'signed-out' or 'unknown'. Never throws. */
+export async function checkLinkState() {
+  if (FORCE_DEMO || !DIRECT_MODE) return 'unknown';
+  try {
+    const res = await directRequest('/api/office', {}, 8000);
+    const data = await res.json().catch(() => null);
+    if (!data || typeof data !== 'object') return 'unknown';
+    if (data.needsLogin || data.needsSignIn) return 'signed-out';
+    if (data.error === 'unauthorized') return 'signed-out';
+    if (res.ok && (data.ok === true || Array.isArray(data.projects))) return 'signed-in';
+    return 'unknown';
+  } catch {
+    return 'unknown';
   }
 }
 
