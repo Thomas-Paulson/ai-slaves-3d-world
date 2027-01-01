@@ -5,6 +5,7 @@ import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { DESK_TOP, MONITOR_DX, SEAT_BACK } from './world.js';
+import { FLOOR_COUNT } from './tower.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export const TICKERS = {
@@ -358,6 +359,18 @@ export class PropSystem {
 
     const count = this.spots.length;
     this.count = count;
+    // Props live in one group per floor, so only the current floor is drawn.
+    this.floorRoots = [];
+    for (let f = 0; f < FLOOR_COUNT; f++) {
+      const fg = new THREE.Group();
+      fg.name = `props-floor-${f}`;
+      this.root.add(fg);
+      this.floorRoots.push(fg);
+    }
+    this.floorCounts = Array.from({ length: FLOOR_COUNT }, (_, f) => this.spots.filter((s) => (s.floor || 0) === f).length);
+    this.floorCursor = Array.from({ length: FLOOR_COUNT }, () => 0);
+    this.localIndex = new Array(count).fill(0);
+    this.shownFloor = 0;
 
     // ---------- Geometries ----------
     const deskGeo = merge([
@@ -426,29 +439,30 @@ export class PropSystem {
       deskTint: new THREE.MeshLambertMaterial({ color: 0xffffff })
     };
 
-    const makeInstanced = (geo, material, name, { cast = true, receive = false, dynamic = true } = {}) => {
-      const mesh = new THREE.InstancedMesh(geo, material, Math.max(1, count));
-      mesh.count = count;
-      mesh.name = name;
+    const makeInstanced = (floor, geo, material, name, { cast = true, receive = false, dynamic = true } = {}) => {
+      const mesh = new THREE.InstancedMesh(geo, material, Math.max(1, this.floorCounts[floor]));
+      mesh.count = this.floorCounts[floor];
+      mesh.name = `${name}-floor-${floor}`;
       mesh.castShadow = cast;
       mesh.receiveShadow = receive;
       mesh.frustumCulled = false;
       if (dynamic) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      this.root.add(mesh);
+      this.floorRoots[floor].add(mesh);
       return mesh;
     };
+    const makeFloorSet = (geo, material, name, opts) => Array.from({ length: FLOOR_COUNT }, (_, f) => makeInstanced(f, geo, material, name, opts));
 
-    this.deskIM = makeInstanced(deskGeo, this.materials.desk, 'desks', { receive: true, dynamic: false });
-    this.kbBaseIM = makeInstanced(kbBaseGeo, this.materials.kbBase, 'keyboardBases', { cast: false, dynamic: false });
-    this.kbKeysIM = makeInstanced(kbKeysGeo, this.materials.kbKeys, 'keyboardKeys', { cast: false, dynamic: false });
-    this.monitorsIM = makeInstanced(monitorGeo, this.materials.monitor, 'monitors');
-    this.chairsIM = makeInstanced(chairGeo, this.materials.chairTint, 'chairs');
-    this.mugsIM = makeInstanced(mugGeo, this.materials.mugTint, 'mugs');
-    this.papersIM = makeInstanced(paperGeo, this.materials.paperTint, 'papers');
-    this.towersIM = makeInstanced(towerCaseGeo, this.materials.towerCase, 'pcTowers', { dynamic: false });
-    this.towerGlowsIM = makeInstanced(towerGlowGeo, this.materials.towerGlow, 'pcTowerGlows', { cast: false, dynamic: false });
-    this.plantPotsIM = makeInstanced(plantPotGeo, this.materials.deskTint, 'deskPlantPots', { dynamic: false });
-    this.plantLeavesIM = makeInstanced(plantLeafGeo, this.materials.deskTint, 'deskPlants', { dynamic: false });
+    this.deskIM = makeFloorSet(deskGeo, this.materials.desk, 'desks', { receive: true, dynamic: false });
+    this.kbBaseIM = makeFloorSet(kbBaseGeo, this.materials.kbBase, 'keyboardBases', { cast: false, dynamic: false });
+    this.kbKeysIM = makeFloorSet(kbKeysGeo, this.materials.kbKeys, 'keyboardKeys', { cast: false, dynamic: false });
+    this.monitorsIM = makeFloorSet(monitorGeo, this.materials.monitor, 'monitors');
+    this.chairsIM = makeFloorSet(chairGeo, this.materials.chairTint, 'chairs');
+    this.mugsIM = makeFloorSet(mugGeo, this.materials.mugTint, 'mugs');
+    this.papersIM = makeFloorSet(paperGeo, this.materials.paperTint, 'papers');
+    this.towersIM = makeFloorSet(towerCaseGeo, this.materials.towerCase, 'pcTowers', { dynamic: false });
+    this.towerGlowsIM = makeFloorSet(towerGlowGeo, this.materials.towerGlow, 'pcTowerGlows', { cast: false, dynamic: false });
+    this.plantPotsIM = makeFloorSet(plantPotGeo, this.materials.deskTint, 'deskPlantPots', { dynamic: false });
+    this.plantLeavesIM = makeFloorSet(plantLeafGeo, this.materials.deskTint, 'deskPlants', { dynamic: false });
 
     const chairColors = ['#ef4455', '#ff9f43', '#4b8dff', '#18b6ad', '#8458ff', '#ff5d8f'];
     const mugColors = ['#ef4455', '#ffd447', '#4b8dff', '#18b6ad', '#ff8a3d', '#8458ff'];
@@ -463,6 +477,9 @@ export class PropSystem {
     // ---------- Per-desk setup ----------
     for (let i = 0; i < count; i++) {
       const spot = this.spots[i];
+      const f = spot.floor || 0;
+      const li = this.floorCursor[f]++;
+      this.localIndex[i] = li;
       const { x, deskZ } = spot;
       const baseY = Number(spot.baseY) || 0;
       const chairZ = deskZ - SEAT_BACK;
@@ -472,13 +489,13 @@ export class PropSystem {
       this.tmp.position.set(x, DESK_TOP - 0.06 + baseY, deskZ);
       this.tmp.rotation.set(0, 0, 0);
       this.tmp.updateMatrix();
-      this.deskIM.setMatrixAt(i, this.tmp.matrix);
+      this.deskIM[f].setMatrixAt(li, this.tmp.matrix);
       this.tmp.position.set(x + 0.38, DESK_TOP + 0.03 + baseY, deskZ - 0.27);
       this.tmp.updateMatrix();
-      this.kbBaseIM.setMatrixAt(i, this.tmp.matrix);
+      this.kbBaseIM[f].setMatrixAt(li, this.tmp.matrix);
       this.tmp.position.set(x + 0.38, DESK_TOP + 0.082 + baseY, deskZ - 0.27);
       this.tmp.updateMatrix();
-      this.kbKeysIM.setMatrixAt(i, this.tmp.matrix);
+      this.kbKeysIM[f].setMatrixAt(li, this.tmp.matrix);
 
       // Glowing PC tower (right side of the desk) and a small plant by it.
       const towerX = x + 0.67;
@@ -489,16 +506,16 @@ export class PropSystem {
       const plantZ = deskZ + 0.34;
       this.tmp.position.set(towerX, towerY, towerZ);
       this.tmp.updateMatrix();
-      this.towersIM.setMatrixAt(i, this.tmp.matrix);
-      this.towerGlowsIM.setMatrixAt(i, this.tmp.matrix);
+      this.towersIM[f].setMatrixAt(li, this.tmp.matrix);
+      this.towerGlowsIM[f].setMatrixAt(li, this.tmp.matrix);
       this.tmp.position.set(plantX, plantY, plantZ);
       this.tmp.updateMatrix();
-      this.plantPotsIM.setMatrixAt(i, this.tmp.matrix);
-      this.plantLeavesIM.setMatrixAt(i, this.tmp.matrix);
+      this.plantPotsIM[f].setMatrixAt(li, this.tmp.matrix);
+      this.plantLeavesIM[f].setMatrixAt(li, this.tmp.matrix);
       const glowColor = towerColors[i % towerColors.length];
-      this.towerGlowsIM.setColorAt(i, this.tmpColor.set(glowColor));
-      this.plantPotsIM.setColorAt(i, new THREE.Color(potColors[(i + spot.dept.index) % potColors.length]));
-      this.plantLeavesIM.setColorAt(i, new THREE.Color(leafColors[(i * 2 + 1) % leafColors.length]));
+      this.towerGlowsIM[f].setColorAt(li, this.tmpColor.set(glowColor));
+      this.plantPotsIM[f].setColorAt(li, new THREE.Color(potColors[(i + spot.dept.index) % potColors.length]));
+      this.plantLeavesIM[f].setColorAt(li, new THREE.Color(leafColors[(i * 2 + 1) % leafColors.length]));
       this.deskExtras.push({
         index: i,
         title: spot.chat.title,
@@ -518,9 +535,10 @@ export class PropSystem {
       this.staticBodies.push(slab);
 
       // Screen and plate.
-      spot.screen = makeScreen(spot, this.root);
+      const floorRoot = this.floorRoots[f] || this.root;
+      spot.screen = makeScreen(spot, floorRoot);
       this.screenMeshes.push(spot.screen.mesh);
-      spot.plate = makePlate(spot, this.root);
+      spot.plate = makePlate(spot, floorRoot);
       this.plateMeshes.push(spot.plate.mesh);
 
       // Basement desks: the monitor faces the wall away from the worker, and its glow
@@ -535,9 +553,9 @@ export class PropSystem {
         glow.rotation.y = Math.PI;
         glow.name = `wall-glow-${i}`;
         glow.renderOrder = 1;
-        this.root.add(glow);
+        floorRoot.add(glow);
         spot.wallGlow = glow;
-        const tag = makeStaleTag(spot, this.root);
+        const tag = makeStaleTag(spot, floorRoot);
         spot.staleTag = tag;
         spot.staleHours = tag.state.hours;
         if (!this.basementMonitors) this.basementMonitors = [];
@@ -570,7 +588,7 @@ export class PropSystem {
         angDamp: 0.42
       });
       this.bodies.chair.push(chair);
-      this.chairsIM.setColorAt(i, new THREE.Color(chairColors[(i + spot.dept.index) % chairColors.length]));
+      this.chairsIM[f].setColorAt(li, new THREE.Color(chairColors[(i + spot.dept.index) % chairColors.length]));
 
       // Mug body.
       const mug = this.makeBody({
@@ -582,7 +600,7 @@ export class PropSystem {
         angDamp: 0.2
       });
       this.bodies.mug.push(mug);
-      this.mugsIM.setColorAt(i, new THREE.Color(mugColors[(i * 3 + 1) % mugColors.length]));
+      this.mugsIM[f].setColorAt(li, new THREE.Color(mugColors[(i * 3 + 1) % mugColors.length]));
 
       // Paper stack body (taller than the visual pile so it tips like a chunky block).
       const paper = this.makeBody({
@@ -594,15 +612,17 @@ export class PropSystem {
         angDamp: 0.34
       });
       this.bodies.paper.push(paper);
-      this.papersIM.setColorAt(i, new THREE.Color(paperColors[i % paperColors.length]));
+      this.papersIM[f].setColorAt(li, new THREE.Color(paperColors[i % paperColors.length]));
     }
 
-    for (const im of [this.chairsIM, this.mugsIM, this.papersIM, this.towerGlowsIM, this.plantPotsIM, this.plantLeavesIM]) {
+    const flat = (arr) => arr.flatMap((im) => (Array.isArray(im) ? im : [im]));
+    for (const im of flat([this.chairsIM, this.mugsIM, this.papersIM, this.towerGlowsIM, this.plantPotsIM, this.plantLeavesIM])) {
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }
-    for (const im of [this.deskIM, this.kbBaseIM, this.kbKeysIM, this.towersIM, this.towerGlowsIM, this.plantPotsIM, this.plantLeavesIM]) {
+    for (const im of flat([this.deskIM, this.kbBaseIM, this.kbKeysIM, this.towersIM, this.towerGlowsIM, this.plantPotsIM, this.plantLeavesIM])) {
       im.instanceMatrix.needsUpdate = true;
     }
+    this.setFloor(0);
     this.sync(0);
   }
 
@@ -652,16 +672,17 @@ export class PropSystem {
       ['chair', this.chairsIM],
       ['mug', this.mugsIM]
     ];
-    for (const [type, im] of regular) {
+    for (const [type, ims] of regular) {
       const list = this.bodies[type];
       for (let i = 0; i < count; i++) {
         const body = list[i].body;
+        const f = this.spots[i].floor || 0;
         this.tmpPos.set(body.position.x, body.position.y, body.position.z);
         this.tmpQuat.set(body.quaternion.x, body.quaternion.y, body.quaternion.z, body.quaternion.w);
         this.tmpMat.compose(this.tmpPos, this.tmpQuat, ONE);
-        im.setMatrixAt(i, this.tmpMat);
+        ims[f].setMatrixAt(this.localIndex[i], this.tmpMat);
       }
-      im.instanceMatrix.needsUpdate = true;
+      for (const im of ims) im.instanceMatrix.needsUpdate = true;
     }
 
     // Paper piles grow while their worker types.
@@ -681,19 +702,21 @@ export class PropSystem {
       this.tmpMat2.makeScale(1, spot.paperHeight, 1);
       this.tmpMat2.setPosition(0, -0.35, 0);
       this.tmpMat.multiply(this.tmpMat2);
-      this.papersIM.setMatrixAt(i, this.tmpMat);
+      this.papersIM[spot.floor || 0].setMatrixAt(this.localIndex[i], this.tmpMat);
     }
-    this.papersIM.instanceMatrix.needsUpdate = true;
+    for (const im of this.papersIM) im.instanceMatrix.needsUpdate = true;
 
     // PC tower lights pulse gently, each desk on its own soft phase.
     this.pulseT += Math.max(0, Number(dt) || 0);
     for (let i = 0; i < count; i++) {
       const extra = this.deskExtras[i];
+      const f = this.spots[i].floor || 0;
+      const li = this.localIndex[i];
       const pulse = 0.72 + 0.28 * Math.sin(this.pulseT * 2.1 + i * 0.83);
       extra.pulse = Number(pulse.toFixed(3));
-      this.towerGlowsIM.setColorAt(i, this.tmpColor.set(extra.color).multiplyScalar(0.45 + 0.55 * pulse));
+      this.towerGlowsIM[f].setColorAt(li, this.tmpColor.set(extra.color).multiplyScalar(0.45 + 0.55 * pulse));
     }
-    if (this.towerGlowsIM.instanceColor) this.towerGlowsIM.instanceColor.needsUpdate = true;
+    for (const im of this.towerGlowsIM) if (im.instanceColor) im.instanceColor.needsUpdate = true;
 
     // Screens ride on their monitor bodies.
     for (let i = 0; i < count; i++) {
@@ -705,6 +728,13 @@ export class PropSystem {
       screen.mesh.position.set(body.position.x + this.tmpPos.x, body.position.y + this.tmpPos.y, body.position.z + this.tmpPos.z);
       screen.mesh.quaternion.copy(this.tmpQuat);
     }
+  }
+
+  /** Show only the prop group for the current floor. */
+  setFloor(level) {
+    const f = clamp(Math.round(Number(level) || 0), 0, FLOOR_COUNT - 1);
+    this.shownFloor = f;
+    for (let i = 0; i < this.floorRoots.length; i++) this.floorRoots[i].visible = i === f;
   }
 
   /** Update the hours-since-move tag on a basement desk from the fresh chat data. */
@@ -861,13 +891,14 @@ export class PropSystem {
 
   /** Every desk's extras: glowing PC tower, small plant, keyboard and coffee cup. */
   getDeskSummary() {
+    const total = (arr) => (arr ? arr.reduce((n, im) => n + im.count, 0) : 0);
     return {
       count: this.count,
-      towers: this.towersIM ? this.towersIM.count : 0,
-      glowPanels: this.towerGlowsIM ? this.towerGlowsIM.count : 0,
-      plants: this.plantLeavesIM ? this.plantLeavesIM.count : 0,
-      keyboards: this.kbBaseIM ? this.kbBaseIM.count : 0,
-      cups: this.mugsIM ? this.mugsIM.count : 0,
+      towers: total(this.towersIM),
+      glowPanels: total(this.towerGlowsIM),
+      plants: total(this.plantLeavesIM),
+      keyboards: total(this.kbBaseIM),
+      cups: total(this.mugsIM),
       items: this.deskExtras.map((d) => ({ ...d, tower: [...d.tower], glow: [...d.glow], plant: [...d.plant], keyboard: [...d.keyboard], cup: [...d.cup] }))
     };
   }

@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { computeLayout, createOffice, floorHeightAt, HALL, DESK_TOP } from './world.js';
 import { PropSystem } from './props.js';
-import { Worker, WORKER_QUIPS } from './worker.js';
+import { Worker, WORKER_QUIPS, syncWorkerInstances } from './worker.js';
 import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
 import { fetchOffice, fetchLiveFeed, sendNote, sendAction, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS, DIRECT_MODE } from './bridge.js';
@@ -478,7 +478,7 @@ function syncWorkerVisibility() {
 // Show only the layers of the current floor: that floor's shell, its departments, desks, workers, phones and eggs.
 function applyFloorVisibility() {
   if (state.office) state.office.setVisibleFloor(state.floor);
-  if (state.props) state.props.root.visible = true;
+  if (state.props) state.props.setFloor(state.floor);
   syncWorkerVisibility();
   if (state.tower) state.tower.showFloor(state.floor);
   if (state.phones) state.phones.setFloor(state.floor);
@@ -1883,6 +1883,7 @@ function stepSim(dt) {
 
   // Keep every worker and ragdoll on the floor where its desk stands.
   syncWorkerVisibility();
+  syncWorkerInstances(scene);
 
   // While riding, the cabin is sealed: no room bubbles should float over the doors.
   const riding = Boolean(state.tower?.lift.riding);
@@ -2554,6 +2555,66 @@ window.__office = {
     state.tower.lift.snapTo(n);
     applyFloorChange(n, { playerInside: false });
     return true;
+  },
+  getPerfInfo() {
+    const seen = new Set();
+    let textureBytes = 0;
+    const addTexture = (tex) => {
+      if (!tex || seen.has(tex)) return;
+      seen.add(tex);
+      const img = tex.image;
+      const w = img && (img.width || img.videoWidth) || 0;
+      const h = img && (img.height || img.videoHeight) || 0;
+      if (!w || !h) return;
+      const mips = tex.generateMipmaps && tex.minFilter !== THREE.NearestFilter && tex.minFilter !== THREE.LinearFilter ? 4 / 3 : 1;
+      textureBytes += w * h * 4 * mips;
+    };
+    const shown = (obj) => {
+      for (let o = obj; o; o = o.parent) if (!o.visible) return false;
+      return true;
+    };
+    scene.traverse((obj) => {
+      if (!shown(obj)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : obj.material ? [obj.material] : [];
+      for (const m of mats) {
+        for (const key of ['map', 'alphaMap', 'emissiveMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'lightMap', 'bumpMap', 'specularMap']) {
+          addTexture(m && m[key]);
+        }
+      }
+      if (obj.isLight && obj.shadow && obj.shadow.map) addTexture(obj.shadow.map.texture);
+    });
+    const info = renderer.info;
+    return {
+      calls: info.render.calls,
+      triangles: info.render.triangles,
+      points: info.render.points,
+      lines: info.render.lines,
+      textures: info.memory.textures,
+      geometries: info.memory.geometries,
+      textureBytes,
+      sceneTextures: seen.size
+    };
+  },
+  getSceneCounts() {
+    const rows = {};
+    const shown = (obj) => {
+      for (let o = obj; o; o = o.parent) if (!o.visible) return false;
+      return true;
+    };
+    scene.traverse((obj) => {
+      if (!obj.isMesh || !shown(obj)) return;
+      let top = obj;
+      while (top.parent && top.parent !== scene) top = top.parent;
+      let key = top.name || top.type;
+      if (/^worker-/.test(key)) key = 'workers';
+      if (!rows[key]) rows[key] = { meshes: 0, casters: 0, tris: 0 };
+      const g = obj.geometry;
+      const per = g.index ? g.index.count / 3 : g.attributes.position ? g.attributes.position.count / 3 : 0;
+      rows[key].meshes++;
+      if (obj.castShadow) rows[key].casters++;
+      rows[key].tris += Math.round(per * (obj.isInstancedMesh ? obj.count : 1));
+    });
+    return rows;
   },
   getRenderInfo() {
     const info = renderer.info.render;

@@ -6,6 +6,7 @@
 // The lift is one movable cabin shared by all floors. Each floor has its own portal frame.
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { batchStatic } from './batch.js';
 
 export const FLOOR_COUNT = 4;
 export const FLOOR_BASE = [0, 7.4, 14.8, -6.6];
@@ -887,9 +888,14 @@ function createLift(scene, sfx, api) {
   car.position.set(LIFT.x, FLOOR_BASE[0], LIFT.centerZ);
   scene.add(car);
 
-  const add = (w, h, d, x, y, z, mat, r = 0.05, cast = true) => {
+  const liftMats = new Map();
+  const liftMat = (color) => {
+    if (!liftMats.has(color)) liftMats.set(color, new THREE.MeshLambertMaterial({ color }));
+    return liftMats.get(color);
+  };
+  const add = (w, h, d, x, y, z, color, r = 0.05, cast = true) => {
     const geo = new RoundedBoxGeometry(w, h, d, 2, Math.min(r, Math.min(w, h, d) * 0.45));
-    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: mat }));
+    const m = new THREE.Mesh(geo, liftMat(color));
     m.position.set(x, y, z);
     m.castShadow = cast;
     m.receiveShadow = true;
@@ -963,6 +969,7 @@ function createLift(scene, sfx, api) {
   const doorL = new THREE.Mesh(doorGeo, doorMatL);
   const doorR = new THREE.Mesh(doorGeo, doorMatR);
   doorL.castShadow = true; doorR.castShadow = true;
+  doorL.userData.noBatch = true; doorR.userData.noBatch = true;
   doorL.position.set(-0.7, 1.27, -1.5);
   doorR.position.set(0.7, 1.27, -1.5);
   car.add(doorL, doorR);
@@ -972,6 +979,9 @@ function createLift(scene, sfx, api) {
     strip.position.set(side * 0.62, 0, 0);
     mesh.add(strip);
   }
+
+  // The car body never moves inside the cabin, so merge its repeated metal and gold parts.
+  batchStatic(car);
 
   const floorPos = () => FLOOR_BASE[lift.currentFloor];
   // The lift rides the three office floors in a loop and treats the basement as a spur:
@@ -1374,6 +1384,7 @@ function buildMeetingRoom(g, T, cols, baseY) {
     const bz = conZ + 0.04;
     const group = new THREE.Group();
     group.name = `meeting-button-${btn.key}`;
+    group.userData.noBatch = true;
     group.position.set(bx, 1.07, bz);
     group.rotation.x = 0.55;
     g.add(group);
@@ -1490,6 +1501,7 @@ function buildArmory(g, T, cols, baseY) {
   const batX = cx - 2.0;
   const batGroup = new THREE.Group();
   batGroup.name = 'armory-mount-bat';
+  batGroup.userData.noBatch = true;
   batGroup.position.set(batX, 1.95, mountZ);
   batGroup.rotation.z = 0.24;
   g.add(batGroup);
@@ -1507,6 +1519,7 @@ function buildArmory(g, T, cols, baseY) {
   const gunX = cx + 2.0;
   const gunGroup = new THREE.Group();
   gunGroup.name = 'armory-mount-gun';
+  gunGroup.userData.noBatch = true;
   gunGroup.position.set(gunX, 1.98, mountZ);
   gunGroup.rotation.z = -0.08;
   g.add(gunGroup);
@@ -1533,6 +1546,7 @@ function buildArmory(g, T, cols, baseY) {
     const card = T.plane(g, 1.2, 0.52, x, 1.95, mountZ + 0.02, T.card({ bg: '#1b2452', accent: '#ffd447', title: 'TAKEN', sub: 'SIGNED: NOBODY' }, 512, 220));
     card.visible = false;
     card.name = `armory-taken-${type}`;
+    card.userData.noBatch = true;
     takenCards[type] = card;
   }
 
@@ -1890,6 +1904,7 @@ function buildLauncher(g, T, cols, baseY) {
   cols.push({ minX: bx - 0.75, maxX: bx + 0.75, minZ: bz - 0.36, maxZ: bz + 0.36 });
   const btnGroup = new THREE.Group();
   btnGroup.name = 'launcher-button';
+  btnGroup.userData.noBatch = true;
   btnGroup.position.set(bx, 1.08, bz);
   btnGroup.rotation.x = 0.32;
   g.add(btnGroup);
@@ -1975,6 +1990,7 @@ function buildShop(g, T, cols, baseY) {
     const bz = backZ - 0.3;
     const grp = new THREE.Group();
     grp.name = `shop-box-${game.id}`;
+    grp.userData.noBatch = true;
     g.add(grp);
     T.box(grp, 1.18, 0.96, 0.2, bx, by, bz, game.bg, { r: 0.05, cast: true, receive: false });
     const coverTex = makeTexture(640, 512, (ctx, cw, ch) => drawGameCover(ctx, cw, ch, game));
@@ -1982,6 +1998,7 @@ function buildShop(g, T, cols, baseY) {
     cover.name = `shop-cover-${game.id}`;
     const taken = T.plane(g, 0.96, 0.6, bx, by, bz - 0.112, T.card({ bg: '#1b2452', accent: '#ffd447', title: 'IN YOUR HANDS', sub: 'TAKE A LOOK' }, 512, 320), { ry: Math.PI });
     taken.name = `shop-taken-${game.id}`;
+    taken.userData.noBatch = true;
     taken.visible = false;
     boxes.push({ game, grp, taken, point: new THREE.Vector3(bx, baseY + by, bz - 0.16) });
   });
@@ -2107,7 +2124,9 @@ function buildBasement(g, T, cols) {
   T.cyl(g, 0.12, 0.12, 1.55, 10, 10.5, 3.25, 4.4, pipeMat);
   T.cyl(g, 0.2, 0.2, 0.16, 10, 10.5, 2.48, 4.4, '#2b4143');
   const drip = T.sphere(g, 0.075, 10.5, 2.3, 4.4, T.basic('#a8f2ec'), { cast: false, seg: 10, rings: 8 });
+  drip.userData.noBatch = true;
   const dripRing = T.plane(g, 1.3, 1.3, 10.5, 0.035, 4.4, T.basic('#6fc7c4'), { rx: -Math.PI / 2 });
+  dripRing.userData.noBatch = true;
 
   // Exposed cables: sagging bundles pinned along the walls and ceiling.
   const cableMat = '#0a0f10';
@@ -2295,6 +2314,9 @@ export function createOfficeTower({ scene, sfx = null }) {
     scene.remove(root);
     scene.remove(liftCarRoot);
   }
+
+  // Merge repeated static floor geometry into shared meshes, one floor at a time.
+  for (const g of floors) batchStatic(g);
 
   // Keep a reference to the lift car so dispose can remove it too.
   let liftCarRoot = null;
