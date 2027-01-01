@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           GAME_BRANCH=freebuff/8af9e08c5f9481efc91e3436
-          GAME_COMMIT=03c11714fd381a916ae884004334d12cfb7ba430
+          GAME_COMMIT=a715fb1bfaa057b582b8cb20d7774ba81341ac67
           git fetch origin "$GAME_BRANCH"
           test "$(git rev-parse FETCH_HEAD)" = "$GAME_COMMIT"
           rm -rf /tmp/game && mkdir -p /tmp/game
@@ -71,5 +71,5 @@ jobs:
 
           git add -A
           if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish the 3D office game (frame-rate work: batched static geometry, instanced workers, per-floor props)"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish the 3D office game (phone screen round: fit the phone and tap a worker to open its note box)"
           git push origin HEAD:main
