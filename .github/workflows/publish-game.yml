@@ -1,8 +1,8 @@
 name: publish-game
 
 # Builds the static game page on main from the pinned game commit:
-# copies the game files, adds local three.js and cannon-es (no CDN), makes paths relative.
-# The live feed on main (live/freebuff.json) is kept as it is; it is refreshed by its own workflow.
+# copies the game files, adds local three.js and cannon-es (no CDN), makes paths relative,
+# and copies the live Freebuff feed (live/freebuff.json) from the same game commit.
 on:
   push:
     branches: [main]
@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           GAME_BRANCH=freebuff/8af9e08c5f9481efc91e3436
-          GAME_COMMIT=a715fb1bfaa057b582b8cb20d7774ba81341ac67
+          GAME_COMMIT=5c793b7239322e4d11a2f32818118371281792bf
           git fetch origin "$GAME_BRANCH"
           test "$(git rev-parse FETCH_HEAD)" = "$GAME_COMMIT"
           rm -rf /tmp/game && mkdir -p /tmp/game
@@ -46,11 +46,9 @@ jobs:
           cp /tmp/game/README.md README.md
           cp /tmp/game/PERF.md PERF.md
 
-          # Keep the newer live feed on main. Copy the game's feed only when main has none.
-          if [ ! -f live/freebuff.json ]; then
-            mkdir -p live
-            cp /tmp/game/live/freebuff.json live/freebuff.json
-          fi
+          # Copy the live Freebuff feed from the game commit so the page reads the fresh copy.
+          mkdir -p live
+          cp /tmp/game/live/freebuff.json live/freebuff.json
 
           # Exact dependency versions from the game's package.json, stored in the repo (no CDN at runtime).
           rm -rf /tmp/deps && mkdir -p /tmp/deps && cd /tmp/deps
@@ -71,5 +69,5 @@ jobs:
 
           git add -A
           if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish the 3D office game (phone screen round: fit the phone and tap a worker to open its note box)"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish the 3D office game (fresh live Freebuff feed: 10 projects, 21 chats)"
           git push origin HEAD:main
