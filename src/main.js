@@ -104,6 +104,13 @@ const TMP_FWD = new THREE.Vector3();
 const TMP_A = new THREE.Vector3();
 const TMP_B = new THREE.Vector3();
 const TMP_C = new THREE.Vector3();
+const TMP_HEAD = new THREE.Vector3();
+const TMP_TORSO = new THREE.Vector3();
+const TMP_LOW = new THREE.Vector3();
+const TMP_NEXT = new THREE.Vector3();
+const TMP_SP1 = {};
+const TMP_SP2 = {};
+const TMP_SP3 = {};
 
 const state = {
   projects: [],
@@ -1072,6 +1079,66 @@ function interact() {
   }
 }
 
+// ---------- Tap a worker on the touch screen ----------
+// The workers are drawn by the shared instanced body bank, not by individual scene
+// meshes, so tap picking uses each worker's own aim points and the live camera.
+function projectToScreen(v, out) {
+  camera.getWorldDirection(TMP_FWD);
+  TMP_NEXT.copy(v).sub(camera.position);
+  if (TMP_NEXT.dot(TMP_FWD) <= 0.15) return false;
+  TMP_NEXT.copy(v).project(camera);
+  const rect = renderer.domElement.getBoundingClientRect();
+  out.x = rect.left + (TMP_NEXT.x * 0.5 + 0.5) * rect.width;
+  out.y = rect.top + (-TMP_NEXT.y * 0.5 + 0.5) * rect.height;
+  return true;
+}
+
+function distToSegment(px, py, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 0.0001) return Math.hypot(px - a.x, py - a.y);
+  const t = clamp(((px - a.x) * dx + (py - a.y) * dy) / lenSq, 0, 1);
+  return Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
+}
+
+function pickWorkerAtScreen(clientX, clientY) {
+  let best = null;
+  const consider = (w) => {
+    if (!w || w.state === 'ragdoll') return;
+    if ((w.spot.floor || 0) !== state.floor) return;
+    if (!w.root.parent || !w.root.visible) return;
+    w.getHeadWorld(TMP_HEAD);
+    w.getTorsoWorld(TMP_TORSO);
+    if (!projectToScreen(TMP_HEAD, TMP_SP1)) return;
+    if (!projectToScreen(TMP_TORSO, TMP_SP2)) return;
+    TMP_LOW.copy(TMP_TORSO).sub(TMP_HEAD).multiplyScalar(0.75).add(TMP_TORSO);
+    if (!projectToScreen(TMP_LOW, TMP_SP3)) return;
+    const bodyPx = Math.hypot(TMP_SP1.x - TMP_SP2.x, TMP_SP1.y - TMP_SP2.y);
+    const radius = Math.max(22, Math.min(72, bodyPx * 0.4));
+    const dist = Math.min(distToSegment(clientX, clientY, TMP_SP1, TMP_SP2), distToSegment(clientX, clientY, TMP_SP2, TMP_SP3));
+    if (dist > radius) return;
+    const score = dist + TMP_TORSO.distanceTo(camera.position) * 0.5;
+    if (!best || score < best.score) best = { worker: w, score };
+  };
+  for (const w of state.workers) consider(w);
+  if (state.build) for (const w of state.build.agents.values()) consider(w);
+  return best ? best.worker : null;
+}
+
+function tapWorkerAt(clientX, clientY) {
+  if (!isPlaying()) return false;
+  const w = pickWorkerAtScreen(clientX, clientY);
+  if (!w) return false;
+  if (w.spot.buildAgent) openPanel(w);
+  else {
+    if (w.isSleepy()) wakeWorker(w);
+    else pokeWorker(w);
+    openPanel(w);
+  }
+  return true;
+}
+
 function tidyUp() {
   if (!state.props) return;
   state.props.resetAll();
@@ -1951,7 +2018,7 @@ function stepSim(dt) {
 // ---------- Input ----------
 // Touch controls: virtual stick walks, drag on the canvas looks, USE/ACT buttons fire tools and interact.
 const touchMove = { x: 0, y: 0 };
-const lookTouch = { id: null, x: 0, y: 0 };
+const lookTouch = { id: null, x: 0, y: 0, moved: 0, at: 0 };
 let stickTouchId = null;
 
 function findTouch(list, id) {
@@ -2020,6 +2087,8 @@ renderer.domElement.addEventListener('touchstart', (e) => {
   lookTouch.id = t.identifier;
   lookTouch.x = t.clientX;
   lookTouch.y = t.clientY;
+  lookTouch.moved = 0;
+  lookTouch.at = performance.now();
   e.preventDefault();
 }, { passive: false });
 renderer.domElement.addEventListener('touchmove', (e) => {
@@ -2028,6 +2097,7 @@ renderer.domElement.addEventListener('touchmove', (e) => {
   if (!t) return;
   const dx = t.clientX - lookTouch.x;
   const dy = t.clientY - lookTouch.y;
+  lookTouch.moved += Math.abs(dx) + Math.abs(dy);
   lookTouch.x = t.clientX;
   lookTouch.y = t.clientY;
   player.yaw -= dx * 0.0052;
@@ -2036,7 +2106,11 @@ renderer.domElement.addEventListener('touchmove', (e) => {
 }, { passive: false });
 const endLook = (e) => {
   if (lookTouch.id === null) return;
-  if (findTouch(e.changedTouches, lookTouch.id)) lookTouch.id = null;
+  const t = findTouch(e.changedTouches, lookTouch.id);
+  if (!t) return;
+  const tapped = e.type === 'touchend' && lookTouch.moved < 12 && performance.now() - lookTouch.at < 500;
+  lookTouch.id = null;
+  if (tapped) tapWorkerAt(t.clientX, t.clientY);
 };
 renderer.domElement.addEventListener('touchend', endLook);
 renderer.domElement.addEventListener('touchcancel', endLook);
@@ -2411,6 +2485,7 @@ window.__office = {
       eggs: { found: state.eggs ? state.eggs.foundCount : 0, total: state.eggs ? state.eggs.count : 0 },
       frames: state.frames,
       panelOpen: state.panelOpen,
+      panelWorkerId: state.panelOpen && state.panelWorker ? state.panelWorker.id : null,
       panelReport: (() => {
         if (!state.panelOpen || !state.reportList[state.reportIndex]) return null;
         const e = state.reportList[state.reportIndex];
@@ -2430,7 +2505,7 @@ window.__office = {
       touch: TOUCH_UI,
       fallback: state.fallback,
       player: { x: player.x, z: player.z, yaw: player.yaw, pitch: player.pitch },
-      camera: { x: Number(camera.position.x.toFixed(3)), y: Number(camera.position.y.toFixed(3)), z: Number(camera.position.z.toFixed(3)) },
+      camera: { x: Number(camera.position.x.toFixed(3)), y: Number(camera.position.y.toFixed(3)), z: Number(camera.position.z.toFixed(3)), fov: camera.fov, aspect: camera.aspect },
       fps: state.fps,
       bridgeUrl: BRIDGE_URL,
       overflowTotal: state.layout?.overflowTotal || 0,
@@ -2606,7 +2681,7 @@ window.__office = {
       let top = obj;
       while (top.parent && top.parent !== scene) top = top.parent;
       let key = top.name || top.type;
-      if (/^worker-/.test(key)) key = 'workers';
+      if (/^worker-\d/.test(key)) key = 'workers';
       if (!rows[key]) rows[key] = { meshes: 0, casters: 0, tris: 0 };
       const g = obj.geometry;
       const per = g.index ? g.index.count / 3 : g.attributes.position ? g.attributes.position.count / 3 : 0;
