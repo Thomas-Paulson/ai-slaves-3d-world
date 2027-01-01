@@ -2116,7 +2116,61 @@ async function main() {
     check(phoneAfter.panelOpen && phoneAfter.title === 'Phone talk chat' && phoneAfter.sent === phoneText && phoneAfter.reply === 'Will do, boss.', 'the phone keeps the sent words and shows the worker reply after a feed refresh', JSON.stringify(phoneAfter));
     await tpp.close();
     await talkPhoneCtx.close();
-    check(errorsTalk.length === 0 && errorsNoLink.length === 0 && errorsTalkPhone.length === 0 && errorsGate.length === 0 && errorsSignedIn.length === 0, 'the Talk pages have no uncaught errors', [...errorsTalk, ...errorsNoLink, ...errorsTalkPhone, ...errorsGate, ...errorsSignedIn].join(' | '));
+
+    // A slow Talk send to one worker must not show on another desk or clear that desk's draft.
+    const crossFeed = { updatedAt: new Date().toISOString(), source: 'freebuff', projects: [{ name: 'Cross Desk', chats: [
+      { id: 'cx-1', title: 'Cross chat one', status: 'working', lastMessage: 'Ready one.' },
+      { id: 'cx-2', title: 'Cross chat two', status: 'working', lastMessage: 'Ready two.' }
+    ] }] };
+    const crossCalls = [];
+    let releaseCrossSend = null;
+    const errorsCross = [];
+    const crossCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await crossCtx.route('**/api/office*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, projects: crossFeed.projects, updatedAt: crossFeed.updatedAt }) }));
+    await crossCtx.route('**/api/action', async (route) => {
+      const req = route.request();
+      let body = {};
+      try { body = JSON.parse(req.postData() || '{}'); } catch { body = {}; }
+      crossCalls.push(body);
+      await new Promise((resolve) => { releaseCrossSend = resolve; });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, action: body.action, chatId: body.chatId, preset: 'free' }) });
+    });
+    const crossPage = await openGame(crossCtx, talkPhoneUrl, errorsCross);
+    await waitFor(() => crossPage.evaluate(() => window.__office.getState().badgeMode === 'feed' && window.__office.getState().workers === 2), 'the cross-desk Talk office', 12000);
+    const crossIds = await crossPage.evaluate(() => window.__office.getState().workerList.map((w) => ({ id: w.id, title: w.title })));
+    const crossOne = crossIds.find((w) => w.title === 'Cross chat one');
+    const crossTwo = crossIds.find((w) => w.title === 'Cross chat two');
+    await crossPage.evaluate((id) => window.__office.openDesk(id), crossOne.id);
+    await waitFor(() => crossPage.evaluate(() => window.__office.getState().panelOpen === true), 'the first cross-desk worker panel', 3000);
+    const crossWords = 'This message is for chat one.';
+    await crossPage.locator('#talkInput').fill(crossWords);
+    await crossPage.locator('#talkSendBtn').scrollIntoViewIfNeeded();
+    const crossSendBox = await crossPage.locator('#talkSendBtn').boundingBox();
+    await crossPage.touchscreen.tap(crossSendBox.x + crossSendBox.width / 2, crossSendBox.y + crossSendBox.height / 2);
+    await waitFor(() => crossCalls.length === 1, 'the slow Talk send to start', 5000);
+    await crossPage.evaluate(() => { document.getElementById('panelClose').click(); });
+    await waitFor(() => crossPage.evaluate(() => window.__office.getState().panelOpen === false), 'the panel to close during the slow send', 3000);
+    await crossPage.evaluate((id) => window.__office.openDesk(id), crossTwo.id);
+    await waitFor(() => crossPage.evaluate(() => window.__office.getState().panelOpen === true), 'the second cross-desk worker panel', 3000);
+    const crossDraft = 'Half-typed words for chat two.';
+    await crossPage.locator('#talkInput').fill(crossDraft);
+    if (releaseCrossSend) releaseCrossSend();
+    await sleep(500);
+    const crossAfter = await crossPage.evaluate(() => ({
+      title: document.getElementById('panelTitle').textContent,
+      input: document.getElementById('talkInput').value,
+      feedback: document.getElementById('talkFeedback').textContent,
+      sent: document.getElementById('talkSent').textContent,
+      threadHidden: document.getElementById('talkThread').classList.contains('hidden')
+    }));
+    check(crossCalls.length === 1 && crossCalls[0].chatId === 'cx-1' && crossAfter.title === 'Cross chat two' && crossAfter.threadHidden && crossAfter.sent === '' && crossAfter.input === crossDraft && crossAfter.feedback === '', 'a slow Talk send to one worker does not show on another desk or clear its draft', JSON.stringify({ calls: crossCalls.map((c) => c.chatId), crossAfter }));
+    await crossPage.evaluate((id) => { document.getElementById('panelClose').click(); window.__office.openDesk(id); }, crossOne.id);
+    await waitFor(() => crossPage.evaluate(() => window.__office.getState().panelOpen === true && document.getElementById('panelTitle').textContent === 'Cross chat one'), 'the first cross-desk worker panel again', 3000);
+    const crossBack = await crossPage.evaluate(() => ({ title: document.getElementById('panelTitle').textContent, sent: document.getElementById('talkSent').textContent, threadHidden: document.getElementById('talkThread').classList.contains('hidden') }));
+    check(crossBack.title === 'Cross chat one' && crossBack.sent === crossWords && !crossBack.threadHidden, 'the slow Talk message is still shown on the worker it was sent to', JSON.stringify(crossBack));
+    await crossPage.close();
+    await crossCtx.close();
+    check(errorsTalk.length === 0 && errorsNoLink.length === 0 && errorsTalkPhone.length === 0 && errorsGate.length === 0 && errorsSignedIn.length === 0 && errorsCross.length === 0, 'the Talk pages have no uncaught errors', [...errorsTalk, ...errorsNoLink, ...errorsTalkPhone, ...errorsGate, ...errorsSignedIn, ...errorsCross].join(' | '));
 
     // ---------- 12. Basement: local (on-computer) chats in a damp basement ----------
     console.log('\n[12] Basement: local chats on a damp floor below the office');
