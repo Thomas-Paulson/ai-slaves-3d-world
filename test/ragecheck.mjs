@@ -1210,13 +1210,15 @@ async function main() {
     for (const project of liveFeed.projects) {
       for (const chat of project.chats) expectedChats.push({ project: project.name, id: chat.id, title: chat.title, status: chat.status });
     }
-    check(expectedChats.length === 18, 'live/freebuff.json holds 18 real chats', String(expectedChats.length));
-    check(liveFeed.projects.length === 9, 'live/freebuff.json groups them into 9 projects', String(liveFeed.projects.length));
+    const normalProjects = liveFeed.projects.filter((p) => p.local !== true);
+    const localChats = liveFeed.projects.filter((p) => p.local === true).reduce((n, p) => n + p.chats.length, 0);
+    check(expectedChats.length === 21, 'live/freebuff.json holds 21 real chats', String(expectedChats.length));
+    check(liveFeed.projects.length === 10, 'live/freebuff.json groups them into 10 projects', String(liveFeed.projects.length));
 
     // The real file, fetched from the local game server with no interception.
     const feedContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const errorsFeed = [];
-    // The repo file is old; keep the same real 18 chats with a fresh updatedAt so the
+    // The repo file is old; keep the same real 21 chats with a fresh updatedAt so the
     // 60-minute freshness rule still uses live/freebuff.json first.
     await feedContext.route('**/live/freebuff.json*', (route) => route.fulfill({
       status: 200,
@@ -1227,14 +1229,16 @@ async function main() {
     await waitFor(() => feedPage.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the Freebuff live feed to load', 12000);
     const feedState = await feedPage.evaluate(() => window.__office.getState());
     check(feedState.source === 'feed' && feedState.demo === false, 'the office reports the live feed as its source', JSON.stringify({ source: feedState.source, demo: feedState.demo }));
-    check(feedState.workers === 18, 'all 18 real chats from live/freebuff.json sit at desks', String(feedState.workers));
-    check(feedState.projects.length === 9, 'the 9 projects become 9 departments', String(feedState.projects.length));
+    check(feedState.workers === expectedChats.length, `all ${expectedChats.length} real chats from live/freebuff.json sit at desks`, String(feedState.workers));
+    check(feedState.projects.length === normalProjects.length, `the ${normalProjects.length} non-local projects become departments`, String(feedState.projects.length));
     check(feedState.hiddenDepts === 0 && feedState.overflowTotal === 0, 'no live project or chat is pushed out of the office', JSON.stringify({ hiddenDepts: feedState.hiddenDepts, overflowTotal: feedState.overflowTotal }));
-    check(feedState.projects.map((p) => p.name).join('|') === liveFeed.projects.map((p) => p.name).join('|'), 'departments use the real project names in file order', feedState.projects.map((p) => p.name).join('|'));
-    for (const project of liveFeed.projects) {
+    check(feedState.projects.map((p) => p.name).join('|') === normalProjects.map((p) => p.name).join('|'), 'departments use the real non-local project names in file order', feedState.projects.map((p) => p.name).join('|'));
+    for (const project of normalProjects) {
       const got = feedState.projects.find((p) => p.name === project.name);
       check(Boolean(got) && got.chats === project.chats.length && got.site === 'freebuff', `project "${project.name}" has its ${project.chats.length} chat(s) at desks`, JSON.stringify(got));
     }
+    const basementInfo = await feedPage.evaluate(() => window.__office.basement());
+    check(basementInfo.count === localChats && basementInfo.localChats === localChats, `the ${localChats} local chats sit in the basement`, JSON.stringify({ count: basementInfo.count, localChats: basementInfo.localChats }));
     for (const chat of expectedChats) {
       const got = feedState.workerList.find((w) => w.title === chat.title);
       check(Boolean(got) && got.status === chat.status, `real chat "${chat.title}" shows status ${chat.status}`, JSON.stringify(got));
@@ -1245,15 +1249,15 @@ async function main() {
     const feedLine = await feedPage.locator('#sourceLine').textContent();
     check(/^Freebuff live, updated (just now|\d+ (s|min|h) ago)$/.test(feedLine), 'the source line says Freebuff live and shows the age', feedLine);
     const feedStats = await feedPage.locator('#stats').textContent();
-    check(/18 workers/.test(feedStats) && /9 departments/.test(feedStats), 'the HUD counts 18 workers in 9 departments', feedStats);
+    check(new RegExp(`${expectedChats.length} workers`).test(feedStats) && new RegExp(`${normalProjects.length} departments`).test(feedStats) && new RegExp(`${localChats} in basement`).test(feedStats), `the HUD counts ${expectedChats.length} workers in ${normalProjects.length} departments and ${localChats} in the basement`, feedStats);
     const feedOverlay = await feedPage.locator('#overlayNote').textContent();
-    check(/FREEBUFF LIVE: 18 workers in 9 departments/.test(feedOverlay) && /Freebuff live feed/.test(feedOverlay), 'the start overlay names the live feed', feedOverlay);
+    check(new RegExp(`FREEBUFF LIVE: ${expectedChats.length} workers in ${normalProjects.length} departments`).test(feedOverlay) && /Freebuff live feed/.test(feedOverlay), 'the start overlay names the live feed', feedOverlay);
     check(feedState.feedRefreshMs === 30000, 'the live feed is set to refresh every 30 seconds', String(feedState.feedRefreshMs));
 
     // The live departments sit in the rooms of the three-floor office, not on one huge board grid.
     const roomFloors = feedState.rooms.map((r) => r.floor).sort().join(',');
-    check(feedState.rooms.length === 9 && roomFloors === '0,0,0,1,1,1,2,2,2' && new Set(feedState.rooms.map((r) => r.room)).size === 9, 'the 9 live departments use rooms on all three floors', roomFloors);
-    check(feedState.workerFloors.join(',') === '12,3,3', 'live workers sit at desks on the Operations, Lobby and Break Room floors', feedState.workerFloors.join(','));
+    check(feedState.rooms.length === normalProjects.length && roomFloors === '0,0,0,1' && new Set(feedState.rooms.map((r) => r.room)).size === normalProjects.length, `the ${normalProjects.length} live departments use rooms on the lower floors`, roomFloors);
+    check(feedState.workerFloors.reduce((a, b) => a + b, 0) + feedState.basementWorkers === feedState.workers && feedState.workerFloors.join(',') === '13,1,0' && feedState.basementWorkers === localChats, 'live workers sit at desks on the Operations and Lobby floors, with local chats in the basement', JSON.stringify({ floors: feedState.workerFloors, basement: feedState.basementWorkers }));
     const upperFloors = await feedPage.evaluate(() => {
       const o = window.__office;
       const s = o.getState();
@@ -1263,22 +1267,22 @@ async function main() {
       return {
         floor: s.floor,
         floorBadge: document.getElementById('floorBadge').textContent,
-        y1: pos.find((w) => w.id === w1.id).torso[1],
-        y2: pos.find((w) => w.id === w2.id).torso[1],
+        y1: w1 ? pos.find((w) => w.id === w1.id).torso[1] : null,
+        y2: w2 ? pos.find((w) => w.id === w2.id).torso[1] : null,
         atDesks: s.workerList.filter((w) => w.state === 'desk').length
       };
     });
     check(upperFloors.floor === 0 && upperFloors.floorBadge === 'FLOOR 1 · OPERATIONS', 'the player starts on the Operations floor, looking at the office', `${upperFloors.floor} ${upperFloors.floorBadge}`);
-    check(Math.abs(upperFloors.y1 - 8.4) < 0.05 && Math.abs(upperFloors.y2 - 15.8) < 0.05, 'upper-floor workers stand at their own floor height', JSON.stringify({ y1: upperFloors.y1, y2: upperFloors.y2 }));
-    check(upperFloors.atDesks === 18, 'all 18 live workers are at desks in the office', String(upperFloors.atDesks));
+    check(upperFloors.y1 !== null && Math.abs(upperFloors.y1 - 8.4) < 0.05 && (upperFloors.y2 === null || Math.abs(upperFloors.y2 - 15.8) < 0.05), 'upper-floor workers stand at their own floor height', JSON.stringify({ y1: upperFloors.y1, y2: upperFloors.y2 }));
+    check(upperFloors.atDesks === feedState.workers, `all ${feedState.workers} live workers are at desks in the office`, String(upperFloors.atDesks));
     const signExtras = await feedPage.evaluate(() => {
       const office = window.__office.getExtras().office;
       const signs = window.__office.getDeskSigns();
       return { office, signs };
     });
-    check(signExtras.office.roomScreens === 9 && signExtras.office.glassWalls >= 27, 'all 9 project rooms have glass walls and a big wall screen', JSON.stringify(signExtras.office));
-    check(signExtras.signs.length === 18 && signExtras.signs.every((s) => typeof s.name === 'string' && s.name.trim().length > 2 && typeof s.job === 'string' && s.job.trim().length > 2), 'every desk has a sign with a worker name and job', JSON.stringify(signExtras.signs.slice(0, 2)));
-    check(new Set(signExtras.signs.map((s) => s.name)).size === 18, 'each live worker gets its own name', String(new Set(signExtras.signs.map((s) => s.name)).size));
+    check(signExtras.office.roomScreens === normalProjects.length && signExtras.office.glassWalls >= normalProjects.length * 3, `all ${normalProjects.length} project rooms have glass walls and a big wall screen`, JSON.stringify(signExtras.office));
+    check(signExtras.signs.length === feedState.workers && signExtras.signs.every((s) => typeof s.name === 'string' && s.name.trim().length > 2 && typeof s.job === 'string' && s.job.trim().length > 2), 'every desk has a sign with a worker name and job', JSON.stringify(signExtras.signs.slice(0, 2)));
+    check(new Set(signExtras.signs.map((s) => s.name)).size === feedState.workers, 'each live worker gets its own name', String(new Set(signExtras.signs.map((s) => s.name)).size));
     const feedDomText = await feedPage.evaluate(() => document.body.textContent || '');
     const listedTitles = expectedChats.map((c) => c.title).filter((t) => feedDomText.includes(t));
     check(listedTitles.length === 0, 'the page shows no flat list of chat titles, only the 3D office', listedTitles.join(' | '));
@@ -1312,7 +1316,7 @@ async function main() {
     check(/^\d{2} [A-Z][a-z]{2} \d{4} · \d{2}:\d{2}$/.test(reportCard.date), 'the report shows a date', reportCard.date);
     check(reportCard.worker.includes(realWorker.name) && reportCard.worker.includes(realWorker.job), 'the report names the worker and job from the desk sign', reportCard.worker);
     check(reportCard.painted > 40 && reportCard.canvasW === 480 && reportCard.canvasH === 270, 'the report shows a drawn picture', JSON.stringify({ painted: reportCard.painted, w: reportCard.canvasW, h: reportCard.canvasH }));
-    check(reportCard.summary.length > 5 && /Report 1 of 8/.test(reportCard.count), 'the report card opens the worker latest report first', `${reportCard.count} / ${reportCard.summary}`);
+    check(reportCard.summary.length > 5 && /Report 1 of \d+/.test(reportCard.count), 'the report card opens the worker latest report first', `${reportCard.count} / ${reportCard.summary}`);
     await feedPage.keyboard.press('d');
     const reportNext = await feedPage.evaluate(() => ({
       count: document.getElementById('reportCount').textContent,
@@ -1320,14 +1324,14 @@ async function main() {
       file: document.getElementById('reportFile').textContent,
       report: window.__office.getState().panelReport
     }));
-    check(/Report 2 of 8/.test(reportNext.count) && reportNext.file !== reportCard.file && reportNext.report && reportNext.report.index === 2, 'D switches to the next report', JSON.stringify(reportNext));
+    check(/Report 2 of \d+/.test(reportNext.count) && reportNext.file !== reportCard.file && reportNext.report && reportNext.report.index === 2, 'D switches to the next report', JSON.stringify(reportNext));
     await feedPage.keyboard.press('a');
     const reportBack = await feedPage.evaluate(() => ({
       count: document.getElementById('reportCount').textContent,
       file: document.getElementById('reportFile').textContent,
       worker: document.getElementById('reportWorker').textContent
     }));
-    check(/Report 1 of 8/.test(reportBack.count) && reportBack.file === reportCard.file && reportBack.worker === reportCard.worker, 'A switches back to the previous report', JSON.stringify(reportBack));
+    check(/Report 1 of \d+/.test(reportBack.count) && reportBack.file === reportCard.file && reportBack.worker === reportCard.worker, 'A switches back to the previous report', JSON.stringify(reportBack));
     await feedPage.locator('#noteInput').fill('A note for the live feed');
     await feedPage.locator('#sendNoteBtn').click();
     const feedNoteFeedback = await feedPage.locator('#noteFeedback').textContent();
@@ -1493,6 +1497,7 @@ async function main() {
         sourceLine: document.getElementById('sourceLine').textContent,
         workers: s.workers,
         workerFloors: s.workerFloors,
+        basementWorkers: s.basementWorkers,
         atDesks: s.workerList.filter((w) => w.state === 'desk').length,
         rooms: s.rooms.map((x) => x.floor).join(','),
         frames: r.frames,
@@ -1505,7 +1510,7 @@ async function main() {
     check(livePhoneInfo.overlayHidden && livePhoneInfo.playing, 'tapping CLOCK IN starts play on the phone with the live feed');
     check(livePhoneInfo.badge === 'FREEBUFF LIVE' && /^Freebuff live, updated (just now|\d+ (s|min|h) ago)$/.test(livePhoneInfo.sourceLine), 'the phone keeps the FREEBUFF LIVE badge and the age line', `${livePhoneInfo.badge} / ${livePhoneInfo.sourceLine}`);
     check(livePhoneInfo.frames > 0 && livePhoneInfo.calls > 0 && livePhoneInfo.triangles > 0 && livePhoneInfo.canvas.width > 0, 'the 3D office is drawn on the phone canvas', JSON.stringify({ frames: livePhoneInfo.frames, calls: livePhoneInfo.calls, triangles: livePhoneInfo.triangles, canvas: livePhoneInfo.canvas }));
-    check(livePhoneInfo.workers === 18 && livePhoneInfo.atDesks === 18 && livePhoneInfo.workerFloors.join(',') === '12,3,3', 'the phone page has all 18 live workers at desks across the three floors', JSON.stringify({ workers: livePhoneInfo.workers, atDesks: livePhoneInfo.atDesks, floors: livePhoneInfo.workerFloors }));
+    check(livePhoneInfo.workers === expectedChats.length && livePhoneInfo.atDesks === livePhoneInfo.workers && livePhoneInfo.workerFloors.reduce((a, b) => a + b, 0) + livePhoneInfo.basementWorkers === livePhoneInfo.workers && livePhoneInfo.workerFloors.join(',') === '13,1,0', `the phone page has all ${expectedChats.length} live workers at desks, with local chats in the basement`, JSON.stringify({ workers: livePhoneInfo.workers, atDesks: livePhoneInfo.atDesks, floors: livePhoneInfo.workerFloors, basement: livePhoneInfo.basementWorkers }));
     check(livePhoneInfo.floor === 0 && livePhoneInfo.floorBadge === 'FLOOR 1 · OPERATIONS', 'the phone player starts in the Operations hall', `${livePhoneInfo.floor} ${livePhoneInfo.floorBadge}`);
     const phoneTitles = expectedChats.map((c) => c.title).filter((t) => livePhoneInfo.texts.includes(t));
     check(phoneTitles.length === 0, 'the phone page has no flat list of chat titles', phoneTitles.join(' | '));
@@ -2189,7 +2194,7 @@ async function main() {
     const freshPage = await openGame(freshCtx, pageUrl, errorsFresh);
     await waitFor(() => freshPage.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the fresh Freebuff feed', 12000);
     const freshState = await freshPage.evaluate(() => window.__office.getState());
-    check(freshState.source === 'feed' && freshState.feedSource === 'freebuff' && freshState.workers === 18 && freshState.projects.length === 9, 'a fresh Freebuff feed wins and shows all 18 chats in 9 projects', JSON.stringify({ source: freshState.source, workers: freshState.workers }));
+    check(freshState.source === 'feed' && freshState.feedSource === 'freebuff' && freshState.workers === expectedChats.length && freshState.projects.length === normalProjects.length, `a fresh Freebuff feed wins and shows all ${expectedChats.length} chats in ${normalProjects.length} departments`, JSON.stringify({ source: freshState.source, workers: freshState.workers }));
     check((await freshPage.locator('#modeBadge').textContent()) === 'FREEBUFF LIVE', 'the fresh Freebuff page keeps the FREEBUFF LIVE badge');
     const freshLine = await freshPage.locator('#sourceLine').textContent();
     check(/^Freebuff live, updated (just now|\d+ (s|min|h) ago)$/.test(freshLine), 'the fresh Freebuff header line is unchanged', freshLine);

@@ -208,7 +208,7 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, collection script, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **498 items**, including:
+`npm run check` checks the syntax of the launchers, servers, collection script, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **500 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
 - the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
