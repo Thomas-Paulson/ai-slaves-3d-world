@@ -1,0 +1,30 @@
+name: hotfix-gate
+
+# One-off helper: applies the prepared feed refresh and whip/Talk link gate to this
+# branch, removes itself and the helper script, and commits the result on this branch.
+on:
+  push:
+    branches: [freebuff/8af9e08c5f9481efc91e3436]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'TEMP hotfix patch')
+    steps:
+      - name: Check out the game branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply the feed refresh and link gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/hotfix-apply.mjs
+          git rm -q scripts/hotfix-apply.mjs .github/workflows/hotfix-gate.yml
+          git add -A
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "Refresh the live Freebuff feed (updatedAt 2027-01-01T18:57:00Z) and gate whip and Talk on the Direct Link sign-in"
+          git push origin HEAD:freebuff/8af9e08c5f9481efc91e3436
