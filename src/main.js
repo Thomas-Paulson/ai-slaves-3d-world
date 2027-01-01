@@ -942,11 +942,9 @@ function updateAimUi() {
     } else if (w.spot.buildAgent) {
       setPrompt('E', `Talk to ${shortTitle(w.workerName || w.title, 34)}`, true);
     } else if (w.state === 'returning') {
-      setPrompt('E', `Poke ${shortTitle(w.title, 34)} (walking back)`, true);
-    } else if (w.isSleepy()) {
-      setPrompt('E', `Wake ${shortTitle(w.title, 34)}`, true);
+      setPrompt('E', `Talk to ${shortTitle(w.title, 34)} (walking back)`, true);
     } else {
-      setPrompt('E', `Poke ${shortTitle(w.title, 34)}`, true);
+      setPrompt('E', `Talk to ${shortTitle(w.title, 34)}`, true);
     }
   } else if (target.kind === 'desk') {
     setPrompt('E', `Read monitor report: ${shortTitle(target.obj.title, 40)}`);
@@ -1029,8 +1027,11 @@ function interact() {
     const w = target.obj;
     if (w.state === 'ragdoll') return;
     if (w.spot.buildAgent) openPanel(w);
-    else if (w.isSleepy()) wakeWorker(w);
-    else pokeWorker(w);
+    else {
+      if (w.isSleepy()) wakeWorker(w);
+      else pokeWorker(w);
+      openPanel(w);
+    }
   } else if (target.kind === 'desk') {
     openPanel(target.obj);
   } else if (target.kind === 'buffy') {
