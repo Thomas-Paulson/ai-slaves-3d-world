@@ -1,0 +1,212 @@
+{
+  "updatedAt": "2027-01-01T01:29:42.307Z",
+  "collectedAt": "2027-01-01T01:29:42.307Z",
+  "source": "github",
+  "note": "Real GitHub activity from the public GitHub API, collected by the github-activity workflow every 15 minutes.",
+  "repos": [
+    "ai-slaves-3d-world",
+    "Liftoff-Micro-Drones-Lyrics-Mod",
+    "RangeLab",
+    "betaflight-esp"
+  ],
+  "skipped": [
+    {
+      "repo": "Massive-Betaflight-FPV-Sim",
+      "status": 404
+    },
+    {
+      "repo": "whoopsim",
+      "status": 404
+    },
+    {
+      "repo": "watch-inbox",
+      "status": 404
+    },
+    {
+      "repo": "RM-Pocket-Lua-Finder",
+      "status": 404
+    }
+  ],
+  "entries": [
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Publish the 3D office game (GitHub activity round: real GitHub activity fallback when the Freebuff feed is stale)",
+      "author": "github-actions[bot]",
+      "timestamp": "2027-01-01T01:28:00.000Z",
+      "sha": "b322ec699ffb3f32b3d868f18e8f5a58e8ba986f",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/b322ec699ffb3f32b3d868f18e8f5a58e8ba986f"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Pin publish-game to the GitHub activity round head",
+      "author": "Thomas-Paulson",
+      "timestamp": "2027-01-01T01:27:51.000Z",
+      "sha": "6b6c7c5c4d39f625073f224eb6ac2d228c53716e",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/6b6c7c5c4d39f625073f224eb6ac2d228c53716e"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Add the GitHub activity collection script and workflow",
+      "author": "Thomas-Paulson",
+      "timestamp": "2027-01-01T01:27:35.000Z",
+      "sha": "9ea029794cbd99f518e034f61ab7cb0cfd445756",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/9ea029794cbd99f518e034f61ab7cb0cfd445756"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Refresh live/freebuff.json with current Freebuff chat state",
+      "author": "Thomas-Paulson",
+      "timestamp": "2027-01-01T01:08:38.000Z",
+      "sha": "dff90dbfad85d44c241c0dbe28cc582d01b77841",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/dff90dbfad85d44c241c0dbe28cc582d01b77841"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Publish the 3D office game (basement round: local chats in a damp floor below the office)",
+      "author": "github-actions[bot]",
+      "timestamp": "2027-01-01T01:06:33.000Z",
+      "sha": "84bd898d52e01e2ac8dbab1630af0b1be1b2fe73",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/84bd898d52e01e2ac8dbab1630af0b1be1b2fe73"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Keep a late phrase of a long line from outlasting the next line (1.161.81)",
+      "author": "MrNullMan",
+      "timestamp": "2026-12-31T22:14:35.000Z",
+      "sha": "2132240cf176e8df4746166462b414ca686e5cc2",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/2132240cf176e8df4746166462b414ca686e5cc2"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Show the saved word height in the Off preset label after a restart (1.161.80)",
+      "author": "MrNullMan",
+      "timestamp": "2026-12-31T15:22:39.000Z",
+      "sha": "f06078c6c745d4e387e9b0be2724169aa2776417",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/f06078c6c745d4e387e9b0be2724169aa2776417"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Retry a momentarily locked lyric file and name a missing or busy one plainly (1.161.79)",
+      "author": "MrNullMan",
+      "timestamp": "2026-12-29T08:25:40.000Z",
+      "sha": "3a99d8496fc153add04652e9508000adc98844ca",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/3a99d8496fc153add04652e9508000adc98844ca"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Say rule-based emphasis is kept on a wrong-shape AI reply (1.161.78)",
+      "author": "MrNullMan",
+      "timestamp": "2026-12-29T07:26:07.000Z",
+      "sha": "fe8cc4065de937d433e31c8cd3ce68dc7517adf0",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/fe8cc4065de937d433e31c8cd3ce68dc7517adf0"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Keep unknown SongLooks keys from a newer build on save (1.161.77)",
+      "author": "MrNullMan",
+      "timestamp": "2026-12-29T06:20:27.000Z",
+      "sha": "aae88f735073921f0485791610db2f2f99a818a8",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/aae88f735073921f0485791610db2f2f99a818a8"
+    },
+    {
+      "repo": "RangeLab",
+      "kind": "commit",
+      "title": "Reset the output range when the mapping mode changes",
+      "author": "codebuff-team",
+      "timestamp": "2026-10-27T11:29:17.000Z",
+      "sha": "d39657903d42fd8c0a21638f33619ac18af7e2cf",
+      "url": "https://github.com/Thomas-Paulson/RangeLab/commit/d39657903d42fd8c0a21638f33619ac18af7e2cf"
+    },
+    {
+      "repo": "RangeLab",
+      "kind": "commit",
+      "title": "Fix lost channel frames and wrong RSSI sign",
+      "author": "codebuff-team",
+      "timestamp": "2026-10-25T10:18:34.000Z",
+      "sha": "96229c09a6ae8141ad9d38ce49d3c82607855bf5",
+      "url": "https://github.com/Thomas-Paulson/RangeLab/commit/96229c09a6ae8141ad9d38ce49d3c82607855bf5"
+    },
+    {
+      "repo": "RangeLab",
+      "kind": "commit",
+      "title": "Fix device status staying disconnected after connecting",
+      "author": "codebuff-team",
+      "timestamp": "2026-10-25T10:10:44.000Z",
+      "sha": "27971ca60df155fab1a2e13d9558a4e6a73d7972",
+      "url": "https://github.com/Thomas-Paulson/RangeLab/commit/27971ca60df155fab1a2e13d9558a4e6a73d7972"
+    },
+    {
+      "repo": "RangeLab",
+      "kind": "commit",
+      "title": "Run Apple signing config step in bash on Windows runners",
+      "author": "codebuff-team",
+      "timestamp": "2026-10-25T09:44:51.000Z",
+      "sha": "de0fa965455920ab47253e4f1b2a0de3a83360ec",
+      "url": "https://github.com/Thomas-Paulson/RangeLab/commit/de0fa965455920ab47253e4f1b2a0de3a83360ec"
+    },
+    {
+      "repo": "RangeLab",
+      "kind": "commit",
+      "title": "Fix CI: skip Apple signing env when secrets are absent, fix firmware sketch path",
+      "author": "codebuff-team",
+      "timestamp": "2026-10-25T09:38:15.000Z",
+      "sha": "a265645645956cd3984b9082f278711683c50a91",
+      "url": "https://github.com/Thomas-Paulson/RangeLab/commit/a265645645956cd3984b9082f278711683c50a91"
+    },
+    {
+      "repo": "betaflight-esp",
+      "kind": "commit",
+      "title": "Update decode-esp32-crash.yml",
+      "author": "Thomas-Paulson",
+      "timestamp": "2026-10-24T18:38:54.000Z",
+      "sha": "fcdb0eb1c8ccbb3c31eea7fa4f609a153353262d",
+      "url": "https://github.com/Thomas-Paulson/betaflight-esp/commit/fcdb0eb1c8ccbb3c31eea7fa4f609a153353262d"
+    },
+    {
+      "repo": "betaflight-esp",
+      "kind": "commit",
+      "title": "Update decode-esp32-crash.yml",
+      "author": "Thomas-Paulson",
+      "timestamp": "2026-10-24T18:08:48.000Z",
+      "sha": "65ca7f237d46275101c5a3819df0c175f9bd8623",
+      "url": "https://github.com/Thomas-Paulson/betaflight-esp/commit/65ca7f237d46275101c5a3819df0c175f9bd8623"
+    },
+    {
+      "repo": "betaflight-esp",
+      "kind": "commit",
+      "title": "Add standalone ESP32 crash decoder",
+      "author": "Thomas-Paulson",
+      "timestamp": "2026-10-24T17:36:59.000Z",
+      "sha": "f1be3d039239f0e03f3c5b6f1f7bc3feb206bba9",
+      "url": "https://github.com/Thomas-Paulson/betaflight-esp/commit/f1be3d039239f0e03f3c5b6f1f7bc3feb206bba9"
+    },
+    {
+      "repo": "betaflight-esp",
+      "kind": "commit",
+      "title": "Update build-esp32.yml",
+      "author": "Thomas-Paulson",
+      "timestamp": "2026-10-24T16:40:48.000Z",
+      "sha": "a646b9af284dc1245d3352bc47a94be01f541a17",
+      "url": "https://github.com/Thomas-Paulson/betaflight-esp/commit/a646b9af284dc1245d3352bc47a94be01f541a17"
+    },
+    {
+      "repo": "betaflight-esp",
+      "kind": "commit",
+      "title": "Add remote ESP32WROOM firmware build",
+      "author": "Thomas-Paulson",
+      "timestamp": "2026-10-24T15:38:48.000Z",
+      "sha": "fdf5a3da8e1c9a3b4ce82e1d37f39caba7b70239",
+      "url": "https://github.com/Thomas-Paulson/betaflight-esp/commit/fdf5a3da8e1c9a3b4ce82e1d37f39caba7b70239"
+    }
+  ]
+}
