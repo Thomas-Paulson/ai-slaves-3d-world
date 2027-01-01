@@ -7,11 +7,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
-export const FLOOR_COUNT = 3;
-export const FLOOR_BASE = [0, 7.4, 14.8];
-export const FLOOR_NAMES = ['Operations', 'Lobby & Reception', 'Break Room & Print'];
-export const FLOOR_SHORT = ['1', '2', '3'];
-export const FLOOR_EXIT_YAW = [0.55, 0.55, 0.22];
+export const FLOOR_COUNT = 4;
+export const FLOOR_BASE = [0, 7.4, 14.8, -6.6];
+export const FLOOR_NAMES = ['Operations', 'Lobby & Reception', 'Break Room & Print', 'Basement'];
+export const FLOOR_SHORT = ['1', '2', '3', 'B'];
+export const FLOOR_EXIT_YAW = [0.55, 0.55, 0.22, 0.55];
+export const BASEMENT_FLOOR = 3;
+export const BASEMENT = { floor: 3, ceilingY: 4.2, wallH: 4.1 };
 
 // Lift cabin and doorway. The car floor sits at y = FLOOR_BASE[level] + 0.04.
 export const LIFT = {
@@ -264,15 +266,16 @@ function addLiftPortal(g, T, level) {
   const pz = LIFT.doorZ - 0.3;
   const frame = '#29346f';
   const gold = '#ffd447';
+  const low = level === BASEMENT_FLOOR;
   T.box(g, 0.4, 3.25, 0.5, px - 1.72, 1.62, pz, frame, { r: 0.06 });
   T.box(g, 0.4, 3.25, 0.5, px + 1.72, 1.62, pz, frame, { r: 0.06 });
-  T.box(g, 3.85, 2.65, 0.5, px, 4.55, pz, frame, { r: 0.06, cast: false });
+  T.box(g, 3.85, 2.65, 0.5, px, low ? 3.38 : 4.55, pz, frame, { r: 0.06, cast: false });
   T.box(g, 4.0, 0.16, 0.56, px, 3.24, pz, gold, { r: 0.04, cast: false });
-  T.box(g, 4.0, 0.16, 0.56, px, 5.84, pz, gold, { r: 0.04, cast: false });
+  T.box(g, 4.0, 0.16, 0.56, px, low ? 4.02 : 5.84, pz, gold, { r: 0.04, cast: false });
   T.box(g, 0.1, 2.95, 0.54, px - 1.46, 1.58, pz, gold, { r: 0.03, cast: false });
   T.box(g, 0.1, 2.95, 0.54, px + 1.46, 1.58, pz, gold, { r: 0.03, cast: false });
-  const mat = T.card({ bg: '#1b2452', accent: gold, kicker: `FLOOR ${FLOOR_SHORT[level]}`, title: 'LIFT', sub: FLOOR_NAMES[level] }, 640, 420);
-  T.sign(g, 2.75, 1.8, px, 4.52, pz - 0.262, mat, { ry: Math.PI });
+  const mat = T.card({ bg: low ? '#16282a' : '#1b2452', accent: low ? '#8fe6dd' : gold, kicker: `FLOOR ${FLOOR_SHORT[level]}`, title: 'LIFT', sub: FLOOR_NAMES[level] }, 640, 420);
+  T.sign(g, low ? 2.3 : 2.75, low ? 1.0 : 1.8, px, low ? 3.62 : 4.52, pz - 0.262, mat, { ry: Math.PI });
 }
 
 // ===================== Floor 1: Operations ceiling and extras =====================
@@ -971,7 +974,9 @@ function createLift(scene, sfx, api) {
   }
 
   const floorPos = () => FLOOR_BASE[lift.currentFloor];
-  const nextFloor = () => (lift.currentFloor + 1) % FLOOR_COUNT;
+  // The lift rides the three office floors in a loop and treats the basement as a spur:
+  // from the basement the next stop is Operations. The floor panel can pick any floor.
+  const nextFloor = () => (lift.currentFloor === BASEMENT_FLOOR ? 0 : (lift.currentFloor + 1) % 3);
   const inside = (px, pz) => Math.abs(px - LIFT.x) < 1.42 && pz > LIFT.doorZ + 0.1 && pz < LIFT.centerZ + 1.45;
   const atDoor = (px, pz) => Math.abs(px - LIFT.x) < 2.0 && pz > 20.1 && pz <= LIFT.doorZ + 0.15;
 
@@ -1052,6 +1057,19 @@ function createLift(scene, sfx, api) {
 
     nextFloor() {
       return this.goTo(nextFloor(), { playerInside: true });
+    },
+
+    isInside(px, pz) {
+      return inside(px, pz);
+    },
+
+    panel() {
+      return {
+        floors: FLOOR_NAMES.map((name, level) => ({ level, short: FLOOR_SHORT[level], name })),
+        currentFloor: this.currentFloor,
+        targetFloor: this.targetFloor,
+        phase: this.phase
+      };
     },
 
     tryInteract(px, pz) {
@@ -2000,6 +2018,184 @@ function buildShop(g, T, cols, baseY) {
   };
 }
 
+// ===================== Basement: damp local-chat floor =====================
+function basementFloorTexture() {
+  return makeTexture(512, 512, (ctx, w, h) => {
+    ctx.fillStyle = '#27383a';
+    ctx.fillRect(0, 0, w, h);
+    // Damp blotches and old stains.
+    let a = 20261230;
+    const rnd = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * w; const y = rnd() * h; const r = 18 + rnd() * 70;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(12, 20, 20, 0.5)' : i % 3 === 1 ? 'rgba(58, 92, 94, 0.24)' : 'rgba(22, 44, 44, 0.45)';
+      ctx.beginPath(); ctx.ellipse(x, y, r, r * (0.5 + rnd() * 0.6), rnd() * Math.PI, 0, Math.PI * 2); ctx.fill();
+    }
+    // Cracks and grout lines.
+    ctx.strokeStyle = 'rgba(8, 14, 15, 0.75)';
+    ctx.lineWidth = 3;
+    for (let i = 0; i <= 4; i++) {
+      const p = i * 128;
+      ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p + (i % 2 ? 26 : -18), h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(w, p + (i % 2 ? -22 : 16)); ctx.stroke();
+    }
+    for (let i = 0; i < 9; i++) {
+      let x = rnd() * w; let y = rnd() * h;
+      ctx.beginPath(); ctx.moveTo(x, y);
+      for (let k = 0; k < 5; k++) { x += (rnd() - 0.5) * 70; y += (rnd() - 0.5) * 70; ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+  });
+}
+
+function buildBasement(g, T, cols) {
+  addLiftPortal(g, T, BASEMENT_FLOOR);
+  const floorTex = basementFloorTexture();
+  floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
+  floorTex.repeat.set(7, 7);
+  T.plane(g, 54.2, 52.4, 0, 0.02, 0.6, new THREE.MeshLambertMaterial({ map: floorTex }), { rx: -Math.PI / 2, receive: true });
+  T.box(g, 54.6, 0.34, 52.6, 0, -0.17, 0.6, '#162223', { r: 0, cast: false, receive: false });
+
+  const wall = '#1d3033';
+  const grime = '#162426';
+  const dampTrim = '#2d5557';
+  // Shell with a lower ceiling than the office floors.
+  T.box(g, 54.6, BASEMENT.wallH, 0.4, 0, BASEMENT.wallH / 2, -25.2, wall, { r: 0, cast: false });
+  T.box(g, 54.6, BASEMENT.wallH, 0.4, 0, BASEMENT.wallH / 2, 26.92, wall, { r: 0, cast: false });
+  T.box(g, 0.4, BASEMENT.wallH, 52.4, -27.2, BASEMENT.wallH / 2, 0.85, wall, { r: 0, cast: false });
+  T.box(g, 0.4, BASEMENT.wallH, 52.4, 27.2, BASEMENT.wallH / 2, 0.85, wall, { r: 0, cast: false });
+  // Damp skirting band and grime streaks.
+  T.box(g, 54.0, 0.62, 0.1, 0, 0.31, -24.96, grime, { r: 0.03, cast: false });
+  T.box(g, 54.0, 0.62, 0.1, 0, 0.31, 26.68, grime, { r: 0.03, cast: false });
+  T.box(g, 0.1, 0.62, 51.8, -26.96, 0.31, 0.85, grime, { r: 0.03, cast: false });
+  T.box(g, 0.1, 0.62, 51.8, 26.96, 0.31, 0.85, grime, { r: 0.03, cast: false });
+  T.box(g, 54.0, 0.08, 0.12, 0, 0.65, -24.92, dampTrim, { r: 0.03, cast: false });
+  T.box(g, 54.0, 0.08, 0.12, 0, 0.65, 26.64, dampTrim, { r: 0.03, cast: false });
+  // Low ceiling with concrete beams.
+  T.box(g, 54.8, 0.26, 52.8, 0, BASEMENT.ceilingY, 0.85, '#142224', { r: 0.02, cast: false, receive: false });
+  for (const x of [-22, -11, 0, 11, 22]) {
+    T.box(g, 0.3, 0.3, 52.4, x, BASEMENT.ceilingY - 0.26, 0.85, '#0f191b', { r: 0.03, cast: false, receive: false });
+  }
+  // Interior concrete divider walls behind the back desk rows.
+  for (const z of [18.6, 10.6, 2.6]) {
+    T.box(g, 46.4, 2.5, 0.22, -3.1, 1.25, z, wall, { r: 0.04, receive: true });
+    T.box(g, 46.5, 0.1, 0.28, -3.1, 2.56, z, dampTrim, { r: 0.03, cast: false });
+    cols.push({ minX: -25.3, maxX: 19.1, minZ: z - 0.12, maxZ: z + 0.12 });
+  }
+
+  // Stains on the walls.
+  let stains = 0;
+  const stainMat = new THREE.MeshBasicMaterial({ color: '#101b1d', transparent: true, opacity: 0.55 });
+  for (const [sx, sy, sz, sw, sh, ry] of [[-26.98, 2.1, -7, 4.6, 2.6, Math.PI / 2], [26.98, 1.9, -14, 4.0, 3.0, -Math.PI / 2], [6, 2.4, -25.0, 5.2, 2.2, 0], [-12, 2.1, 26.72, 5.6, 2.8, Math.PI]]) {
+    T.plane(g, sw, sh, sx, sy, sz, stainMat, { ry, rx: 0 });
+    stains++;
+  }
+
+  // Puddles on the floor.
+  const puddleMat = new THREE.MeshBasicMaterial({ color: '#4f8f96', transparent: true, opacity: 0.42, toneMapped: false });
+  const puddles = [[-8.5, 4.8, 5.6, 2.4], [10.5, 4.4, 6.4, 2.0], [-18.0, -11.5, 4.4, 1.9], [15.0, -8.5, 4.8, 2.2], [2.5, 20.5, 5.2, 2.0], [21.2, 12.5, 2.8, 1.6]];
+  for (const [px, pz, pw, pd] of puddles) {
+    T.plane(g, pw, pd, px, 0.028, pz, puddleMat, { rx: -Math.PI / 2, receive: false });
+  }
+
+  // Exposed pipes along the low ceiling and down the wall.
+  const pipeMat = '#3d5658';
+  T.cyl(g, 0.11, 0.11, 50.5, 10, 0, 3.55, -23.6, pipeMat, { rz: Math.PI / 2 });
+  T.cyl(g, 0.07, 0.07, 50.5, 8, 0, 3.35, -22.9, '#4a6a6c', { rz: Math.PI / 2 });
+  T.cyl(g, 0.09, 0.09, 49.5, 10, 0, 3.6, 25.7, pipeMat, { rz: Math.PI / 2 });
+  // The dripping pipe: comes out of the ceiling, bends down and drips into a puddle.
+  T.cyl(g, 0.12, 0.12, 1.55, 10, 10.5, 3.25, 4.4, pipeMat);
+  T.cyl(g, 0.2, 0.2, 0.16, 10, 10.5, 2.48, 4.4, '#2b4143');
+  const drip = T.sphere(g, 0.075, 10.5, 2.3, 4.4, T.basic('#a8f2ec'), { cast: false, seg: 10, rings: 8 });
+  const dripRing = T.plane(g, 1.3, 1.3, 10.5, 0.035, 4.4, T.basic('#6fc7c4'), { rx: -Math.PI / 2 });
+
+  // Exposed cables: sagging bundles pinned along the walls and ceiling.
+  const cableMat = '#0a0f10';
+  let cables = 0;
+  for (const [cx, cy, cz, len, rz] of [[-26.85, 3.4, 0, 47, Math.PI / 2], [26.85, 3.5, 0, 47, Math.PI / 2], [0, 3.85, -24.75, 49, 0]]) {
+    for (let k = 0; k < 2; k++) {
+      T.cyl(g, 0.035, 0.035, len, 6, cx + (rz ? k * 0.11 : 0), cy - k * 0.09, cz + (rz ? 0 : k * 0.12), cableMat, { rz: rz ? Math.PI / 2 : 0, rx: 0, cast: false });
+      cables++;
+    }
+  }
+  // A loose cable hanging in loops across the ceiling near the lift.
+  for (let i = 0; i < 5; i++) {
+    const t = i / 4;
+    const y = BASEMENT.ceilingY - 0.42 - Math.sin(t * Math.PI) * 0.55;
+    T.cyl(g, 0.03, 0.03, 2.2, 6, 12 + i * 1.9, y, 21.6, cableMat, { rz: Math.PI / 2 + (0.5 - t) * 0.35, cast: false });
+    cables++;
+  }
+
+  // Boiler in the back corner, with a glowing gauge and a hum.
+  const boilerMat = '#3e4d50';
+  T.cyl(g, 1.05, 1.05, 2.35, 18, -24.0, 1.25, -22.2, boilerMat);
+  T.sphere(g, 1.05, -24.0, 2.42, -22.2, '#4a5c60', { cast: true, seg: 16, rings: 10 });
+  T.cyl(g, 0.26, 0.3, 0.7, 12, -24.0, 3.3, -22.2, '#334346');
+  T.cyl(g, 0.12, 0.12, 1.2, 10, -24.0, 3.9, -22.2, pipeMat);
+  T.box(g, 0.7, 0.5, 0.12, -23.0, 1.62, -21.7, '#122022', { r: 0.06, cast: false, ry: Math.PI / 4 });
+  T.box(g, 0.5, 0.3, 0.05, -22.94, 1.62, -21.63, T.basic('#8fe6dd'), { r: 0.04, cast: false, ry: Math.PI / 4 });
+  T.cyl(g, 0.09, 0.09, 1.9, 8, -22.6, 0.95, -23.0, pipeMat);
+  cols.push({ minX: -25.25, maxX: -22.75, minZ: -23.45, maxZ: -20.95 });
+  const boilerLight = T.point(g, -23.2, 2.4, -20.6, 10, '#7fe6da', 18);
+
+  // Fuse box on the east wall near the lift, with little breakers and a live glow.
+  T.box(g, 0.28, 1.5, 1.15, 26.78, 2.35, 15.4, '#2b3a3c', { r: 0.08, cast: false });
+  T.box(g, 0.08, 1.15, 0.85, 26.61, 2.35, 15.4, '#162325', { r: 0.05, cast: false });
+  for (let i = 0; i < 4; i++) {
+    T.box(g, 0.06, 0.22, 0.14, 26.55, 2.72, 15.08 + i * 0.21, i === 1 ? '#ef6a5c' : '#8fe6dd', { r: 0.03, cast: false });
+  }
+  const fuseLight = T.point(g, 25.7, 2.5, 15.4, 7, '#7fe6da', 14);
+  // Electric cable running from the fuse box up into the ceiling.
+  T.cyl(g, 0.07, 0.07, 2.1, 8, 26.8, 3.2, 15.4, cableMat, { cast: false });
+
+  // Cold blue-green light pools, dim and low.
+  for (const [lx, lz, li] of [[-12, -9, 7], [6, -12, 7], [-14, 8, 6], [8, 12, 7], [21.5, 22.0, 7]]) {
+    T.point(g, lx, 3.6, lz, li, '#8fe6dd', 22);
+  }
+  // Round cold lamps under the ceiling.
+  for (const [lx, lz] of [[-15, -5], [0, 6], [14, -2], [-16, 12], [10, -14]]) {
+    T.cyl(g, 0.42, 0.5, 0.1, 14, lx, BASEMENT.ceilingY - 0.14, lz, T.basic('#9cefe6'), { cast: false });
+  }
+
+  // Floor marker sign inside the basement, next to the lift.
+  const marker = T.card({ bg: '#16282a', accent: '#8fe6dd', kicker: 'FLOOR B', title: 'BASEMENT', sub: 'LOCAL CHATS  ·  MONITORS FACE THE WALL' }, 900, 280);
+  T.box(g, 6.0, 1.5, 0.14, 14.6, 2.7, 26.78, '#122022', { r: 0.08, cast: false });
+  T.sign(g, 5.7, 1.2, 14.6, 2.7, 26.7, marker, { ry: Math.PI });
+
+  // A glugging drip animation and a gentle boiler/fuse hum flicker.
+  function update(dt, time) {
+    const cyc = (time % 2.4) / 2.4;
+    const fall = Math.min(1, cyc / 0.7);
+    drip.position.y = 2.3 - fall * 2.14;
+    drip.scale.setScalar(0.7 + fall * 0.5);
+    const ring = Math.max(0, (cyc - 0.7) / 0.3);
+    dripRing.scale.setScalar(0.25 + ring * 1.2);
+    dripRing.material.color.setHex(0x6fc7c4);
+    dripRing.material.opacity = 1;
+    const pulse = 0.85 + 0.15 * Math.sin(time * 7.5);
+    boilerLight.intensity = 10 * pulse;
+    fuseLight.intensity = 7 * (0.85 + 0.15 * Math.sin(time * 11 + 1));
+  }
+
+  return {
+    update,
+    info: {
+      floor: BASEMENT_FLOOR,
+      ceilingY: BASEMENT.ceilingY,
+      wallH: BASEMENT.wallH,
+      cold: true,
+      puddles: puddles.length,
+      stains,
+      pipes: 3,
+      drip: { x: 10.5, z: 4.4, animated: true },
+      cables,
+      boiler: { x: -24.0, z: -22.2, hum: true },
+      fuseBox: { x: 26.7, z: 15.4, hum: true },
+      lights: 6
+    }
+  };
+}
+
 // ===================== Public factory =====================
 export function createOfficeTower({ scene, sfx = null }) {
   const root = new THREE.Group();
@@ -2016,13 +2212,14 @@ export function createOfficeTower({ scene, sfx = null }) {
     floors.push(g);
   }
 
-  const colliders = [[], [], []];
+  const colliders = Array.from({ length: FLOOR_COUNT }, () => []);
   buildOperationsExtra(floors[0], T, colliders[0]);
   buildCorridorSigns(floors[0], T, colliders[0]);
   const launcher = buildLauncher(floors[0], T, colliders[0], FLOOR_BASE[0]);
   const shop = buildShop(floors[0], T, colliders[0], FLOOR_BASE[0]);
   buildLobby(floors[1], T, colliders[1]);
   buildBreakPrint(floors[2], T, colliders[2]);
+  const basement = buildBasement(floors[BASEMENT_FLOOR], T, colliders[BASEMENT_FLOOR]);
   const meeting = buildMeetingRoom(floors[MEETING_ROOM.floor], T, colliders[MEETING_ROOM.floor], FLOOR_BASE[MEETING_ROOM.floor]);
   const armory = buildArmory(floors[ARMORY_ROOM.floor], T, colliders[ARMORY_ROOM.floor], FLOOR_BASE[ARMORY_ROOM.floor]);
 
@@ -2036,9 +2233,7 @@ export function createOfficeTower({ scene, sfx = null }) {
     { minX: LIFT.x - 1.82, maxX: LIFT.x + 1.82, minZ: 25.06, maxZ: 25.36 }
   ];
   for (const c of portalCols) {
-    colliders[0].push(c);
-    colliders[1].push(c);
-    colliders[2].push(c);
+    for (const list of colliders) list.push(c);
   }
 
   const api = { onFloorChange: null };
@@ -2067,6 +2262,7 @@ export function createOfficeTower({ scene, sfx = null }) {
   function update(dt) {
     time += dt;
     lift.tick(dt, time);
+    basement.update(dt, time);
     meeting.update(dt);
     armory.update(dt);
     launcher.update(dt);
@@ -2114,6 +2310,7 @@ export function createOfficeTower({ scene, sfx = null }) {
     armory,
     launcher,
     shop,
+    basementInfo: { ...basement.info },
     breakArea: {
       floor: BREAK_AREA.floor,
       items: [...BREAK_AREA.items],
