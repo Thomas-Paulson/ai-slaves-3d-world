@@ -1470,10 +1470,16 @@ async function handleTalkSend() {
   const worker = state.panelWorker;
   const text = dom.talkInput.value.trim();
   const key = talkKey(worker);
+  // The panel may move to another desk while a send is in flight. Only touch the box when it still shows this worker.
+  const sameDesk = () => Boolean(state.panelOpen && state.panelWorker && talkKey(state.panelWorker) === key);
   const markNotSent = (why) => {
-    dom.talkFeedback.textContent = `Not sent. ${why}`;
-    dom.talkFeedback.className = 'note-feedback bad';
-    if (key) state.talkDrafts.set(key, dom.talkInput.value);
+    if (key) state.talkDrafts.set(key, text);
+    if (sameDesk()) {
+      dom.talkFeedback.textContent = `Not sent. ${why}`;
+      dom.talkFeedback.className = 'note-feedback bad';
+    } else {
+      toast(`Not sent to ${shortTitle(worker.title, 44)}. ${why}`, 'bad', 4600);
+    }
     sfx.error();
   };
   dom.talkFeedback.className = 'note-feedback';
@@ -1501,12 +1507,12 @@ async function handleTalkSend() {
   if (link === 'signed-out') {
     state.talkSending = false;
     applyLinkGate();
-    if (key) state.talkDrafts.set(key, dom.talkInput.value);
+    if (key) state.talkDrafts.set(key, text);
     sfx.error();
     return;
   }
   dom.talkSendBtn.disabled = true;
-  dom.talkFeedback.textContent = 'Sending to Freebuff…';
+  if (sameDesk()) dom.talkFeedback.textContent = 'Sending to Freebuff…';
   const res = await sendAction({ action: 'message', chatId, text, preset: 'free' });
   state.talkSending = false;
   applyLinkGate();
@@ -1522,10 +1528,12 @@ async function handleTalkSend() {
     at: Date.now()
   });
   state.talkDrafts.delete(key);
-  dom.talkInput.value = '';
-  dom.talkFeedback.textContent = 'Sent ✓';
-  dom.talkFeedback.className = 'note-feedback';
-  fillTalk(worker);
+  if (sameDesk()) {
+    dom.talkInput.value = '';
+    dom.talkFeedback.textContent = 'Sent ✓';
+    dom.talkFeedback.className = 'note-feedback';
+    fillTalk(worker);
+  }
   sfx.send();
   toast(`Sent to ${shortTitle(worker.title, 44)} on Freebuff.`, 'good', 3200);
 }
