@@ -1216,6 +1216,13 @@ async function main() {
     // The real file, fetched from the local game server with no interception.
     const feedContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const errorsFeed = [];
+    // The repo file is old; keep the same real 18 chats with a fresh updatedAt so the
+    // 60-minute freshness rule still uses live/freebuff.json first.
+    await feedContext.route('**/live/freebuff.json*', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ...liveFeed, updatedAt: new Date().toISOString() })
+    }));
     const feedPage = await openGame(feedContext, pageUrl, errorsFeed);
     await waitFor(() => feedPage.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the Freebuff live feed to load', 12000);
     const feedState = await feedPage.evaluate(() => window.__office.getState());
@@ -1460,6 +1467,11 @@ async function main() {
     // ---------- 9. Phone size with the real live feed ----------
     console.log('\n[9] Phone size (390x844) with the real live feed: CLOCK IN, office, lift, no chat list');
     const livePhoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    await livePhoneCtx.route('**/live/freebuff.json*', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ ...liveFeed, updatedAt: new Date().toISOString() })
+    }));
     const errorsLivePhone = [];
     const livePhone = await openGame(livePhoneCtx, pageUrl, errorsLivePhone);
     await waitFor(() => livePhone.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the live feed on a phone page', 12000);
@@ -2119,6 +2131,72 @@ async function main() {
     check(errorsBasement.length === 0, 'the basement page has no uncaught errors', errorsBasement.join(' | '));
     await bpg.close();
     await basementCtx.close();
+
+    // ---------- 13. Real GitHub activity fallback, stale Freebuff feed, workflow files ----------
+    console.log('\n[13] Real GitHub activity fallback and the github-activity workflow');
+    const workflowText = await readFile(path.join(ROOT, '.github', 'workflows', 'github-activity.yml'), 'utf8');
+    const collectScriptText = await readFile(path.join(ROOT, 'scripts', 'collect-activity.mjs'), 'utf8');
+    check(workflowText.includes("cron: '*/15 * * * *'") && workflowText.includes('workflow_dispatch:'), 'the github-activity workflow runs every 15 minutes and has workflow_dispatch');
+    check(workflowText.includes('contents: write') && workflowText.includes('secrets.GITHUB_TOKEN') && workflowText.includes('scripts/collect-activity.mjs'), 'the workflow uses the workflow token and writes real GitHub activity');
+    check(!workflowText.includes('\t') && /^name: github-activity$/m.test(workflowText) && /^jobs:$/m.test(workflowText), 'the workflow file has clean top-level YAML structure and no tabs');
+    check(collectScriptText.includes('https://api.github.com') && collectScriptText.includes("'ai-slaves-3d-world'") && collectScriptText.includes('pull_request'), 'the collection script reads commits, issues and pull requests from the GitHub API');
+
+    const nowIso = new Date().toISOString();
+    const oldIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const staleFeed = JSON.parse(await readFile(path.join(ROOT, 'live', 'freebuff.json'), 'utf8'));
+    staleFeed.updatedAt = oldIso;
+    const activityJson = {
+      updatedAt: nowIso,
+      collectedAt: nowIso,
+      source: 'github',
+      entries: [
+        { repo: 'ai-slaves-3d-world', kind: 'commit', title: 'Finish the basement lift', author: 'Thomas-Paulson', timestamp: new Date(Date.now() - 10 * 60000).toISOString(), sha: '1111111111111111111111111111111111111111', url: 'https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/1111111111111111111111111111111111111111' },
+        { repo: 'ai-slaves-3d-world', kind: 'pr', title: 'Add GitHub activity workflow', author: 'Thomas-Paulson', timestamp: new Date(Date.now() - 5 * 60000).toISOString(), number: 12, url: 'https://github.com/Thomas-Paulson/ai-slaves-3d-world/pull/12' },
+        { repo: 'RangeLab', kind: 'issue', title: 'Fix the antenna gain chart', author: 'Thomas-Paulson', timestamp: new Date(Date.now() - 7 * 60000).toISOString(), number: 7, url: 'https://github.com/Thomas-Paulson/RangeLab/issues/7' },
+        { repo: 'betaflight-esp', kind: 'commit', title: 'Update telemetry parser', author: 'Thomas-Paulson', timestamp: new Date(Date.now() - 20 * 60000).toISOString(), sha: '2222222222222222222222222222222222222222', url: 'https://github.com/Thomas-Paulson/betaflight-esp/commit/2222222222222222222222222222222222222222' }
+      ]
+    };
+    const staleCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await staleCtx.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(staleFeed) }));
+    await staleCtx.route('**/live/activity.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(activityJson) }));
+    const errorsActivity = [];
+    const activityPage = await openGame(staleCtx, pageUrl, errorsActivity);
+    await waitFor(() => activityPage.evaluate(() => window.__office.getState().badgeMode === 'activity'), 'the GitHub activity fallback', 12000);
+    const activityState = await activityPage.evaluate(() => window.__office.getState());
+    check(activityState.source === 'github' && activityState.feedSource === 'github' && activityState.workers === 4, 'a stale Freebuff feed falls back to 4 real GitHub activity workers', JSON.stringify({ source: activityState.source, workers: activityState.workers }));
+    check(activityState.projects.map((p) => p.name).sort().join('|') === 'RangeLab|ai-slaves-3d-world|betaflight-esp', 'each repo becomes its own department', activityState.projects.map((p) => p.name).join('|'));
+    const commitWorker = activityState.workerList.find((w) => w.title === 'Finish the basement lift');
+    const prWorker = activityState.workerList.find((w) => w.title === 'Add GitHub activity workflow');
+    const issueWorker = activityState.workerList.find((w) => w.title === 'Fix the antenna gain chart');
+    check(Boolean(commitWorker) && commitWorker.status === 'done', 'a commit is a done worker with the real commit message on the desk', JSON.stringify(commitWorker));
+    check(Boolean(prWorker) && prWorker.status === 'working' && prWorker.job, 'a pull request is a working worker with the real title', JSON.stringify(prWorker));
+    check(Boolean(issueWorker) && issueWorker.status === 'working', 'an open issue is a working worker with the real title', JSON.stringify(issueWorker));
+    check(!activityState.workerList.some((w) => w.title === expectedChats[0].title), 'the stale Freebuff chats are not shown');
+    check((await activityPage.locator('#modeBadge').textContent()) === 'GITHUB ACTIVITY', 'the badge says GITHUB ACTIVITY');
+    const activityLine = await activityPage.locator('#sourceLine').textContent();
+    check(/^Real GitHub activity, collected \d\d:\d\d UTC \(.*\)$/.test(activityLine), 'the header line says real GitHub activity with the collection time', activityLine);
+    const activityOverlay = await activityPage.locator('#overlayNote').textContent();
+    check(/REAL GITHUB ACTIVITY: 4 workers in 3 departments/.test(activityOverlay) && /real GitHub activity collected \d\d:\d\d UTC/.test(activityOverlay), 'the start overlay says the data is real GitHub activity with the time', activityOverlay);
+    check(errorsActivity.length === 0, 'the GitHub activity page has no console errors', errorsActivity.join(' | '));
+    await activityPage.close();
+    await staleCtx.close();
+
+    // A fresh Freebuff feed must win over a fresh activity file and look exactly as before.
+    const freshCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await freshCtx.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...staleFeed, updatedAt: nowIso }) }));
+    await freshCtx.route('**/live/activity.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...activityJson, entries: [{ repo: 'RangeLab', kind: 'issue', title: 'MUST NOT SHOW', author: 'Thomas-Paulson', timestamp: nowIso, number: 99 }] }) }));
+    const errorsFresh = [];
+    const freshPage = await openGame(freshCtx, pageUrl, errorsFresh);
+    await waitFor(() => freshPage.evaluate(() => window.__office.getState().badgeMode === 'feed'), 'the fresh Freebuff feed', 12000);
+    const freshState = await freshPage.evaluate(() => window.__office.getState());
+    check(freshState.source === 'feed' && freshState.feedSource === 'freebuff' && freshState.workers === 18 && freshState.projects.length === 9, 'a fresh Freebuff feed wins and shows all 18 chats in 9 projects', JSON.stringify({ source: freshState.source, workers: freshState.workers }));
+    check((await freshPage.locator('#modeBadge').textContent()) === 'FREEBUFF LIVE', 'the fresh Freebuff page keeps the FREEBUFF LIVE badge');
+    const freshLine = await freshPage.locator('#sourceLine').textContent();
+    check(/^Freebuff live, updated (just now|\d+ (s|min|h) ago)$/.test(freshLine), 'the fresh Freebuff header line is unchanged', freshLine);
+    check(!freshState.workerList.some((w) => w.title === 'MUST NOT SHOW'), 'fresh Freebuff data ignores the activity file');
+    check(errorsFresh.length === 0, 'the fresh Freebuff page has no console errors', errorsFresh.join(' | '));
+    await freshPage.close();
+    await freshCtx.close();
 
     console.log(`\nAll ${passed} checks passed.`);
   } catch (err) {

@@ -8,7 +8,7 @@
     "start": "node start.mjs",
     "game": "node server.mjs",
     "bridge": "node bridge.mjs",
-    "check": "node --check start.mjs && node --check server.mjs && node --check bridge.mjs && node --check userscript/buffy-office-bridge.user.js && node --check test/ragecheck.mjs",
+    "check": "node --check start.mjs && node --check server.mjs && node --check bridge.mjs && node --check scripts/collect-activity.mjs && node --check userscript/buffy-office-bridge.user.js && node --check test/ragecheck.mjs",
     "test": "node test/ragecheck.mjs"
   },
   "dependencies": {
