@@ -27,7 +27,7 @@ jobs:
         run: |
           set -euo pipefail
           GAME_BRANCH=freebuff/8af9e08c5f9481efc91e3436
-          GAME_COMMIT=8164d7cda35457c00c45998d3ab923c10d3dc1cb
+          GAME_COMMIT=03c11714fd381a916ae884004334d12cfb7ba430
           git fetch origin "$GAME_BRANCH"
           test "$(git rev-parse FETCH_HEAD)" = "$GAME_COMMIT"
           rm -rf /tmp/game && mkdir -p /tmp/game
@@ -44,6 +44,7 @@ jobs:
               -e 's#<meta name="color-scheme" content="light" />#<meta name="color-scheme" content="light" />\n  <link rel="icon" href="data:," />#' \
               /tmp/game/index.html > index.html
           cp /tmp/game/README.md README.md
+          cp /tmp/game/PERF.md PERF.md
 
           # Keep the newer live feed on main. Copy the game's feed only when main has none.
           if [ ! -f live/freebuff.json ]; then
@@ -70,5 +71,5 @@ jobs:
 
           git add -A
           if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish the 3D office game (live play round: E on a worker opens the note box)"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish the 3D office game (frame-rate work: batched static geometry, instanced workers, per-floor props)"
           git push origin HEAD:main
