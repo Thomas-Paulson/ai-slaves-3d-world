@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2027-01-01T01:08:00Z",
+  "updatedAt": "2027-01-01T01:46:00Z",
   "source": "freebuff",
   "note": "Live Freebuff chat state, read by Buffy and written here on every wake. local true means the project runs on Thomas's own PC.",
   "projects": [
@@ -7,81 +7,186 @@
       "name": "AI slaves 3d world",
       "local": false,
       "chats": [
-        {"id": "c5dfec8c", "title": "AI slave office game", "status": "done", "updated": "2027-01-01T01:07:58Z"},
-        {"id": "5bafa62e", "title": "Direct Freebuff link: live read and send", "status": "done", "updated": "2026-12-31T23:52:58Z"},
-        {"id": "7afdd129", "title": "Office sound kit: whip, phones, typing, lift", "status": "done", "updated": "2026-12-31T09:21:32Z"},
-        {"id": "08a41452", "title": "Worker ragdoll kit: stylised people, hits, get-up", "status": "done", "updated": "2026-12-31T07:51:54Z"},
-        {"id": "f4890bfd", "title": "Office building kit: elevator, phones, floors", "status": "done", "updated": "2026-12-31T07:10:45Z"},
-        {"id": "ef32c40c", "title": "Publish the office game and prove it runs", "status": "done", "updated": "2026-12-31T07:10:42Z"},
-        {"id": "c4e03ac4", "title": "Job Sim look and Easter eggs kit", "status": "done", "updated": "2026-12-31T06:58:19Z"},
-        {"id": "3591ed3a", "title": "Office chatter pack: worker, phone and boss lines", "status": "done", "updated": "2026-12-31T06:31:05Z"},
-        {"id": "a56613b3", "title": "AI office bridge: Freebuff, Claude, ChatGPT link", "status": "done", "updated": "2026-12-31T06:28:41Z"}
+        {
+          "id": "c5dfec8c",
+          "title": "AI slave office game",
+          "status": "done",
+          "updated": "2027-01-01T01:31:27Z"
+        },
+        {
+          "id": "5bafa62e",
+          "title": "Direct Freebuff link: live read and send",
+          "status": "done",
+          "updated": "2027-01-01T01:36:32Z"
+        },
+        {
+          "id": "7afdd129",
+          "title": "Office sound kit: whip, phones, typing, lift",
+          "status": "done",
+          "updated": "2026-12-31T09:21:32Z"
+        },
+        {
+          "id": "08a41452",
+          "title": "Worker ragdoll kit: stylised people, hits, get-up",
+          "status": "done",
+          "updated": "2026-12-31T07:51:54Z"
+        },
+        {
+          "id": "f4890bfd",
+          "title": "Office building kit: elevator, phones, floors",
+          "status": "done",
+          "updated": "2026-12-31T07:10:45Z"
+        },
+        {
+          "id": "ef32c40c",
+          "title": "Publish the office game and prove it runs",
+          "status": "done",
+          "updated": "2026-12-31T07:10:42Z"
+        },
+        {
+          "id": "c4e03ac4",
+          "title": "Job Sim look and Easter eggs kit",
+          "status": "done",
+          "updated": "2026-12-31T06:58:19Z"
+        },
+        {
+          "id": "3591ed3a",
+          "title": "Office chatter pack: worker, phone and boss lines",
+          "status": "done",
+          "updated": "2026-12-31T06:31:05Z"
+        },
+        {
+          "id": "a56613b3",
+          "title": "AI office bridge: Freebuff, Claude, ChatGPT link",
+          "status": "done",
+          "updated": "2026-12-31T06:28:41Z"
+        }
       ]
     },
     {
       "name": "RM Pocket Lua Finder",
       "local": false,
       "chats": [
-        {"id": "8217cafd", "title": "ELRS finder sandbox: virtual field test", "status": "done", "updated": "2027-01-01T00:16:56Z"}
+        {
+          "id": "8217cafd",
+          "title": "ELRS finder sandbox: virtual field test",
+          "status": "done",
+          "updated": "2027-01-01T01:45:46Z"
+        }
       ]
     },
     {
       "name": "Liftoff Drone Lyrics Placer",
       "local": true,
       "chats": [
-        {"id": "74652d89", "title": "Install Plugin to Liftoff Directory", "status": "done", "updated": "2026-12-31T22:19:58Z"}
+        {
+          "id": "74652d89",
+          "title": "Install Plugin to Liftoff Directory",
+          "status": "done",
+          "updated": "2027-01-01T01:15:15Z"
+        }
       ]
     },
     {
       "name": "Everything lua script EdgeTX",
       "local": true,
       "chats": [
-        {"id": "ef204942", "title": "EdgeTX Virtual Switch Engine Build", "status": "done", "updated": "2026-12-31T21:30:34Z"}
+        {
+          "id": "ef204942",
+          "title": "EdgeTX Virtual Switch Engine Build",
+          "status": "done",
+          "updated": "2026-12-31T21:30:34Z"
+        }
       ]
     },
     {
       "name": "not so SoftlySim",
       "local": true,
       "chats": [
-        {"id": "e6f61d11", "title": "Unlocking Locked Game Demo Features", "status": "done", "updated": "2026-12-31T15:00:08Z"},
-        {"id": "924e054f", "title": "Unlocking Paid Features In Demo", "status": "done", "updated": "2026-12-31T00:40:10Z"}
+        {
+          "id": "e6f61d11",
+          "title": "Unlocking Locked Game Demo Features",
+          "status": "done",
+          "updated": "2026-12-31T15:00:08Z"
+        },
+        {
+          "id": "924e054f",
+          "title": "Unlocking Paid Features In Demo",
+          "status": "done",
+          "updated": "2026-12-31T00:40:10Z"
+        }
       ]
     },
     {
       "name": "SoftlySim helpers",
       "local": false,
       "chats": [
-        {"id": "1dc2fc6c", "title": "Hair physics helper: real-time strands", "status": "done", "updated": "2026-12-31T09:47:59Z"},
-        {"id": "c23b579c", "title": "Plaid skirt helper: pleated mesh and shader", "status": "done", "updated": "2026-12-31T09:33:27Z"}
+        {
+          "id": "1dc2fc6c",
+          "title": "Hair physics helper: real-time strands",
+          "status": "done",
+          "updated": "2026-12-31T09:47:59Z"
+        },
+        {
+          "id": "c23b579c",
+          "title": "Plaid skirt helper: pleated mesh and shader",
+          "status": "done",
+          "updated": "2026-12-31T09:33:27Z"
+        }
       ]
     },
     {
       "name": "Fixing the elrs rx",
       "local": false,
       "chats": [
-        {"id": "12f0a6da", "title": "RX repair: step by step guide to read tomorrow", "status": "done", "updated": "2026-12-31T05:52:06Z"},
-        {"id": "d5036522", "title": "Troubleshooting Dead ExpressLRS Receiver Board", "status": "done", "updated": "2026-12-31T04:04:51Z"}
+        {
+          "id": "12f0a6da",
+          "title": "RX repair: step by step guide to read tomorrow",
+          "status": "done",
+          "updated": "2026-12-31T05:52:06Z"
+        },
+        {
+          "id": "d5036522",
+          "title": "Troubleshooting Dead ExpressLRS Receiver Board",
+          "status": "done",
+          "updated": "2026-12-31T04:04:51Z"
+        }
       ]
     },
     {
       "name": "Sand Sim",
       "local": true,
       "chats": [
-        {"id": "1bc43ae4", "title": "Physically Simulated Chladni Plate App", "status": "done", "updated": "2026-12-31T04:13:11Z"}
+        {
+          "id": "1bc43ae4",
+          "title": "Physically Simulated Chladni Plate App",
+          "status": "done",
+          "updated": "2026-12-31T04:13:11Z"
+        }
       ]
     },
     {
       "name": "FPV Tuning",
       "local": true,
       "chats": [
-        {"id": "a9addbc2", "title": "Betaflight CLI configuration dump", "status": "done", "updated": "2026-12-31T02:42:10Z"}
+        {
+          "id": "a9addbc2",
+          "title": "Betaflight CLI configuration dump",
+          "status": "done",
+          "updated": "2026-12-31T02:42:10Z"
+        }
       ]
     },
     {
       "name": "Wanker engine",
       "local": true,
       "chats": [
-        {"id": "45e96109", "title": "Agent Office: Freebuff custom worker setup", "status": "done", "updated": "2026-12-30T18:43:16Z"}
+        {
+          "id": "45e96109",
+          "title": "Agent Office: Freebuff custom worker setup",
+          "status": "done",
+          "updated": "2026-12-31T18:43:16Z"
+        }
       ]
     }
   ]
