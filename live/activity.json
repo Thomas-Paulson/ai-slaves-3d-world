@@ -1,11 +1,11 @@
 {
-  "updatedAt": "2027-01-01T17:14:15.922Z",
-  "collectedAt": "2027-01-01T17:14:15.922Z",
+  "updatedAt": "2027-01-01T22:48:20.730Z",
+  "collectedAt": "2027-01-01T22:48:20.730Z",
   "source": "github",
   "note": "Real GitHub activity from the public GitHub API, collected by the github-activity workflow every 15 minutes.",
   "repos": [
-    "Liftoff-Micro-Drones-Lyrics-Mod",
     "ai-slaves-3d-world",
+    "Liftoff-Micro-Drones-Lyrics-Mod",
     "RangeLab",
     "betaflight-esp"
   ],
@@ -29,94 +29,94 @@
   ],
   "entries": [
     {
-      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
-      "kind": "commit",
-      "title": "Correct the suite count in the 1.161.84 changelog entry",
-      "author": "MrNullMan",
-      "timestamp": "2027-01-01T17:00:18.000Z",
-      "sha": "bc866142bed659472686ecd4742e696d09484759",
-      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/bc866142bed659472686ecd4742e696d09484759"
-    },
-    {
-      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
-      "kind": "commit",
-      "title": "Keep the playing song's lyric choices across a map reload (1.161.84)",
-      "author": "MrNullMan",
-      "timestamp": "2027-01-01T16:59:44.000Z",
-      "sha": "cdfeec28ae6a237a7512a460d233424994ac7662",
-      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/cdfeec28ae6a237a7512a460d233424994ac7662"
-    },
-    {
-      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
-      "kind": "commit",
-      "title": "Keep the old emphasis when the emphasis file is locked (1.161.83)",
-      "author": "MrNullMan",
-      "timestamp": "2027-01-01T15:52:25.000Z",
-      "sha": "9a1c2d4c03ee9adcfb2afa7552717b658d760de9",
-      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/9a1c2d4c03ee9adcfb2afa7552717b658d760de9"
-    },
-    {
-      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
-      "kind": "commit",
-      "title": "Show the chosen colour on the app colour button at once (1.161.82)",
-      "author": "MrNullMan",
-      "timestamp": "2027-01-01T15:21:15.000Z",
-      "sha": "383bfd95ce16f59fb09d9ee55e56e35f1aea69e3",
-      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/383bfd95ce16f59fb09d9ee55e56e35f1aea69e3"
-    },
-    {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "Update live GitHub activity",
-      "author": "github-actions[bot]",
-      "timestamp": "2027-01-01T08:52:57.000Z",
-      "sha": "48068383b7c009b220c99889171d2d6bb28de604",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/48068383b7c009b220c99889171d2d6bb28de604"
-    },
-    {
-      "repo": "ai-slaves-3d-world",
-      "kind": "commit",
-      "title": "Publish the 3D office game (phone screen round: fit the phone and tap a worker to open its note box)",
-      "author": "github-actions[bot]",
-      "timestamp": "2027-01-01T08:32:17.000Z",
-      "sha": "99c5fec16b473831645a18b18274c72db22aba5d",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/99c5fec16b473831645a18b18274c72db22aba5d"
-    },
-    {
-      "repo": "ai-slaves-3d-world",
-      "kind": "commit",
-      "title": "Pin publish-game to the phone screen round head",
+      "title": "live: fresh Freebuff chat feed (11 projects, 22 chats, 21:51Z)",
       "author": "Thomas-Paulson",
-      "timestamp": "2027-01-01T08:31:49.000Z",
-      "sha": "c0e86ba826a988c72d1d71ce554734d5e3012c4d",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/c0e86ba826a988c72d1d71ce554734d5e3012c4d"
+      "timestamp": "2027-01-01T21:50:36.000Z",
+      "sha": "860ce8289aeca6b4e05b27bdf63b121369f9317b",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/860ce8289aeca6b4e05b27bdf63b121369f9317b"
     },
     {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "Publish the 3D office game (frame-rate work: batched static geometry, instanced workers, per-floor props)",
+      "title": "Publish the 3D office game (fresh live Freebuff feed: 10 projects, 21 chats; fix slow Talk send on another desk)",
       "author": "github-actions[bot]",
-      "timestamp": "2027-01-01T04:55:35.000Z",
-      "sha": "66a70568290456d22592c95f7580e53cf6726017",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/66a70568290456d22592c95f7580e53cf6726017"
+      "timestamp": "2027-01-01T21:47:49.000Z",
+      "sha": "270e6be18bcec80bff6fb0c8faec9591c992c3f1",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/270e6be18bcec80bff6fb0c8faec9591c992c3f1"
     },
     {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "Pin publish-game to the final frame-rate work head",
+      "title": "Publish the 3D office game (fresh live Freebuff feed: 10 projects, 21 chats; fix slow Talk send on another desk)",
       "author": "Thomas-Paulson",
-      "timestamp": "2027-01-01T04:55:10.000Z",
-      "sha": "7f5bae6fd352e4602299076f30aa18ae3f0a8c96",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/7f5bae6fd352e4602299076f30aa18ae3f0a8c96"
+      "timestamp": "2027-01-01T21:47:38.000Z",
+      "sha": "fa8a75d27e0ffa1552b2a16f35f0b21754ca27bd",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/fa8a75d27e0ffa1552b2a16f35f0b21754ca27bd"
     },
     {
       "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
       "kind": "commit",
-      "title": "Keep a late phrase of a long line from outlasting the next line (1.161.81)",
+      "title": "Name the real nine check lines in the demo proof help text (1.161.89)",
       "author": "MrNullMan",
-      "timestamp": "2026-12-31T22:14:35.000Z",
-      "sha": "2132240cf176e8df4746166462b414ca686e5cc2",
-      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/2132240cf176e8df4746166462b414ca686e5cc2"
+      "timestamp": "2027-01-01T21:19:24.000Z",
+      "sha": "689ffc7015f416a616f20ff3b8fe6ab611fd520c",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/689ffc7015f416a616f20ff3b8fe6ab611fd520c"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Drop scan wall repeats before their curve probes run (1.161.88)",
+      "author": "MrNullMan",
+      "timestamp": "2027-01-01T21:11:38.000Z",
+      "sha": "8edb3b2555a207cde0992da615c211f6bac24dfc",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/8edb3b2555a207cde0992da615c211f6bac24dfc"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Keep the new song's lyric choices at a queued song change (1.161.87)",
+      "author": "MrNullMan",
+      "timestamp": "2027-01-01T20:41:19.000Z",
+      "sha": "5f425d9669fbea9ac8c6c9ebbac0b4a1a6a6449d",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/5f425d9669fbea9ac8c6c9ebbac0b4a1a6a6449d"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Publish the 3D office game (fresh live Freebuff feed: 10 projects, 21 chats; whip and Talk sign-in gate)",
+      "author": "github-actions[bot]",
+      "timestamp": "2027-01-01T19:13:47.000Z",
+      "sha": "b9f2f3ddf7582ed2d5ac8f090f137db4a20666b3",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/b9f2f3ddf7582ed2d5ac8f090f137db4a20666b3"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Publish the fresh live Freebuff feed and the whip and Talk sign-in gate",
+      "author": "Thomas-Paulson",
+      "timestamp": "2027-01-01T19:13:38.000Z",
+      "sha": "75f50d6fc9a90d06591d719b8b4f055c90029734",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/75f50d6fc9a90d06591d719b8b4f055c90029734"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Name the real 100 to 4000 range for Rays per second (1.161.86)",
+      "author": "MrNullMan",
+      "timestamp": "2027-01-01T18:44:22.000Z",
+      "sha": "3e621e0e9ad9a0e9835213f815ec9d5cb5253ebd",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/3e621e0e9ad9a0e9835213f815ec9d5cb5253ebd"
+    },
+    {
+      "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
+      "kind": "commit",
+      "title": "Stop prediction work when a song ends with no next track (1.161.85)",
+      "author": "MrNullMan",
+      "timestamp": "2027-01-01T17:43:12.000Z",
+      "sha": "85ef6ffc4aa71a556623677f4b6a7035dbccce4a",
+      "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/85ef6ffc4aa71a556623677f4b6a7035dbccce4a"
     },
     {
       "repo": "RangeLab",
