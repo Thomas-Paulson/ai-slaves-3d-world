@@ -6,7 +6,7 @@ import { PropSystem } from './props.js';
 import { Worker, WORKER_QUIPS, syncWorkerInstances } from './worker.js';
 import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
-import { fetchOffice, fetchLiveFeed, sendNote, sendAction, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS, DIRECT_MODE } from './bridge.js';
+import { fetchOffice, fetchLiveFeed, sendNote, sendAction, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS, DIRECT_MODE, checkLinkState } from './bridge.js';
 import { createLightingRig } from './lighting.js';
 import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, BASEMENT_FLOOR, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, BREAK_AREA, drawGameCover } from './tower.js';
 import { EggSystem } from './eggs.js';
@@ -26,7 +26,7 @@ const dom = {
   panelStatus: $('panelStatus'), panelSite: $('panelSite'), panelTitle: $('panelTitle'),
   panelMessage: $('panelMessage'), panelReply: $('panelReply'), noteInput: $('noteInput'), sendNoteBtn: $('sendNoteBtn'),
   wakeBtn: $('wakeBtn'), noteFeedback: $('noteFeedback'), fatal: $('fatal'),
-  talkInput: $('talkInput'), talkSendBtn: $('talkSendBtn'), talkFeedback: $('talkFeedback'),
+  talkInput: $('talkInput'), talkSendBtn: $('talkSendBtn'), talkFeedback: $('talkFeedback'), linkGate: $('linkGateLine'),
   talkThread: $('talkThread'), talkSent: $('talkSent'), talkReply: $('talkReply'), talkReplyLine: $('talkReplyLine'),
   touchStick: $('touchStick'), touchKnob: $('touchKnob'), touchUse: $('touchUse'), touchAct: $('touchAct'),
   reportCard: $('reportCard'), reportCount: $('reportCount'), reportShot: $('reportShot'), reportImage: $('reportImage'),
@@ -143,6 +143,8 @@ const state = {
   reportEntryKey: '',
   talkDrafts: new Map(),
   talkThreads: new Map(),
+  talkSending: false,
+  linkState: 'unknown',
   pointerLocked: false,
   fallback: false,
   lockFailed: false,
@@ -656,6 +658,7 @@ async function refreshOffice(initial = false) {
         state.dataSource = isActivity ? 'github' : 'feed';
         state.lastBridgeError = '';
         state.liveEver = true;
+        if (DIRECT_MODE && feed.link) { state.linkState = feed.link; applyLinkGate(); }
         applyOffice({ projects: feed.projects, pendingCount: 0, error: '' }, isActivity ? 'activity' : 'feed');
         return;
       }
@@ -663,6 +666,7 @@ async function refreshOffice(initial = false) {
       state.feedUpdatedAt = 0;
       state.feedSource = '';
       state.feedCollectedAt = 0;
+      if (DIRECT_MODE && feed.link) { state.linkState = feed.link; applyLinkGate(); }
     } else if (state.badgeMode === 'feed' || state.badgeMode === 'activity') {
       updateSourceLine();
       return;
@@ -1293,6 +1297,8 @@ function openPanel(worker) {
   dom.talkFeedback.textContent = '';
   dom.talkFeedback.className = 'note-feedback';
   dom.talkSendBtn.disabled = false;
+  applyLinkGate();
+  refreshLinkGate();
   fillTalk(worker);
   if (document.pointerLockElement) document.exitPointerLock();
   // Focus the panel itself, not the note box, so A and D switch reports straight away.
@@ -1433,6 +1439,32 @@ function setTalkDraft(worker) {
   else state.talkDrafts.delete(key);
 }
 
+// ---------- The link gate: whip and Talk need a signed-in Direct Link ----------
+const LINK_GATE_LINE = 'Sign in with Connect Freebuff to use whip and Talk';
+const whipSlot = slots.find((s) => s.dataset.tool === 'whip');
+
+function applyLinkGate() {
+  const gated = DIRECT_MODE && state.linkState === 'signed-out';
+  dom.linkGate.classList.toggle('hidden', !gated);
+  dom.linkGate.textContent = gated ? LINK_GATE_LINE : '';
+  if (gated) dom.talkSendBtn.disabled = true;
+  else if (!state.talkSending) dom.talkSendBtn.disabled = false;
+  if (whipSlot) whipSlot.disabled = gated;
+  return gated;
+}
+
+async function refreshLinkGate() {
+  if (!DIRECT_MODE) {
+    state.linkState = 'unknown';
+    applyLinkGate();
+    return state.linkState;
+  }
+  const link = await checkLinkState();
+  if (link !== 'unknown') state.linkState = link;
+  applyLinkGate();
+  return state.linkState;
+}
+
 async function handleTalkSend() {
   if (!state.panelOpen || !state.panelWorker || !state.panelSpot) return;
   const worker = state.panelWorker;
@@ -1463,10 +1495,21 @@ async function handleTalkSend() {
     markNotSent('The Freebuff link is not set up. Open the Direct Link site and sign in to Freebuff.');
     return;
   }
+  // Check the Direct Link sign-in before the send. When it is signed out, the panel shows the line and the button stays disabled.
+  state.talkSending = true;
+  const link = await refreshLinkGate();
+  if (link === 'signed-out') {
+    state.talkSending = false;
+    applyLinkGate();
+    if (key) state.talkDrafts.set(key, dom.talkInput.value);
+    sfx.error();
+    return;
+  }
   dom.talkSendBtn.disabled = true;
   dom.talkFeedback.textContent = 'Sending to Freebuff…';
   const res = await sendAction({ action: 'message', chatId, text, preset: 'free' });
-  dom.talkSendBtn.disabled = false;
+  state.talkSending = false;
+  applyLinkGate();
   if (!res || !res.ok) {
     markNotSent((res && res.error) ? res.error : 'Freebuff did not take the message. Try again.');
     return;
@@ -1497,9 +1540,19 @@ function fireWorkerAction(action, worker, extra = {}) {
   const now = Date.now();
   if ((actionSentAt.get(key) || 0) > now) return;
   actionSentAt.set(key, now + 6000);
-  sendAction({ action, chatId, ...extra }).then((res) => {
+  const send = () => sendAction({ action, chatId, ...extra }).then((res) => {
     if (res.ok) toast(`${action === 'promote' ? 'Promoted' : action === 'whip' ? 'Whip sent' : 'Message sent'}: ${shortTitle(worker.title, 32)} → Freebuff`, 'good', 2600);
     else toast(`Freebuff ${action} failed: ${res.error || 'unknown error'}`, 'bad', 4600);
+  });
+  if (action !== 'whip') { send(); return; }
+  // Check the Direct Link sign-in before the whip send. Signed out: no route call, and the plain line stays on screen.
+  refreshLinkGate().then((link) => {
+    if (link === 'signed-out') {
+      if (!state.panelOpen) toast(LINK_GATE_LINE, 'bad', 3600);
+      sfx.error();
+      return;
+    }
+    send();
   });
 }
 
