@@ -98,6 +98,100 @@ function pick(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
 
+// One shared bank of instanced worker parts per scene. Every worker still keeps its
+// normal group hierarchy for animation, aiming and ragdolls; the visible body parts
+// are written into one set of InstancedMesh draws instead of hundreds of small draws.
+const banks = new WeakMap();
+const bankCapacity = 256;
+
+function getBank(scene) {
+  if (banks.has(scene)) return banks.get(scene);
+  const g = geometries();
+  const white = new THREE.MeshLambertMaterial({ color: 0xffffff });
+  const root = new THREE.Group();
+  root.name = 'worker-bank';
+  scene.add(root);
+  const defs = [
+    { key: 'torso', geo: g.torso, mat: white, cast: true, color: 'shirt' },
+    { key: 'head', geo: g.head, mat: white, cast: true, color: 'skin' },
+    { key: 'hair', geo: g.hair, mat: white, cast: true, color: 'hair' },
+    { key: 'bun', geo: g.bun, mat: white, cast: true, color: 'hair' },
+    { key: 'face', geo: g.face, mat: faceMaterial(), cast: false, renderOrder: 1 },
+    { key: 'armL', geo: g.armPivot, mat: white, cast: true, color: 'shirt' },
+    { key: 'armR', geo: g.armPivot, mat: white, cast: true, color: 'shirt' },
+    { key: 'legL', geo: g.legPivot, mat: white, cast: true, color: 'pants' },
+    { key: 'legR', geo: g.legPivot, mat: white, cast: true, color: 'pants' }
+  ];
+  const ims = {};
+  for (const d of defs) {
+    const im = new THREE.InstancedMesh(d.geo, d.mat, bankCapacity);
+    im.name = `worker-bank-${d.key}`;
+    im.castShadow = d.cast;
+    im.receiveShadow = false;
+    im.renderOrder = d.renderOrder || 0;
+    im.frustumCulled = false;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.count = 0;
+    root.add(im);
+    ims[d.key] = im;
+  }
+  const bank = {
+    root,
+    defs,
+    ims,
+    workers: [],
+    tmpColor: new THREE.Color(),
+    zero: new THREE.Matrix4().makeScale(0, 0, 0),
+    update() {
+      let n = 0;
+      for (const w of this.workers) {
+        if (!w.root.parent || !w.root.visible || w.state === 'ragdoll') continue;
+        w.root.updateMatrixWorld(true);
+        for (const d of defs) {
+          const im = ims[d.key];
+          const anchor = w.parts[d.key];
+          if (anchor) im.setMatrixAt(n, anchor.matrixWorld);
+          else im.setMatrixAt(n, this.zero);
+          if (d.color) im.setColorAt(n, this.tmpColor.set(w.colors[d.color]));
+        }
+        n++;
+      }
+      for (const d of defs) {
+        const im = ims[d.key];
+        im.count = n;
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      }
+    }
+  };
+  banks.set(scene, bank);
+  return bank;
+}
+
+function registerWorker(w) {
+  const bank = getBank(w.scene);
+  if (bank.workers.includes(w)) return;
+  bank.workers.push(w);
+  w.bank = bank;
+  for (const key of Object.keys(w.parts)) {
+    const anchor = w.parts[key];
+    if (anchor) anchor.visible = false;
+  }
+}
+
+function unregisterWorker(w) {
+  const bank = w.bank;
+  if (!bank) return;
+  const i = bank.workers.indexOf(w);
+  if (i >= 0) bank.workers.splice(i, 1);
+  w.bank = null;
+}
+
+export function syncWorkerInstances(scene) {
+  const bank = banks.get(scene);
+  if (bank) bank.update();
+}
+
 export class Worker {
   constructor({ scene, world, spot, index = 0, onSay = null, onSit = null, findFreeSpot = null }) {
     this.scene = scene;
@@ -181,7 +275,6 @@ export class Worker {
     this.armR = new THREE.Group();
     this.armR.add(makePart(g.armPivot, this.shirtMat));
     this.root.add(this.armR);
-
     // A little coffee cup that appears in the right hand during a coffee break.
     this.sipCup = new THREE.Mesh(g.cup, mat('#fffaf0'));
     this.sipCup.position.set(0, -0.55, 0.04);
@@ -200,6 +293,19 @@ export class Worker {
     this.legR.add(makePart(g.legPivot, this.pantsMat));
     this.root.add(this.legR);
 
+    this.parts = {
+      torso: this.torsoMesh,
+      head: this.headGroup.userData.parts.head,
+      hair: this.headGroup.userData.parts.hair,
+      bun: this.headGroup.userData.parts.bun,
+      face: this.headGroup.userData.parts.face,
+      armL: this.armL.children[0],
+      armR: this.armR.children[0],
+      legL: this.legL.children[0],
+      legR: this.legR.children[0]
+    };
+    registerWorker(this);
+
     this.applyDeskPose('working', 0);
     this.spot.paperActive = this.effectiveMood() === 'working';
     this.paintNow();
@@ -215,21 +321,25 @@ export class Worker {
     hair.position.set(0, 0.018, -0.018);
     hair.castShadow = true;
     group.add(hair);
+    let bunMesh = null;
     if (this.hairStyle === 'bun') {
       const bun = new THREE.Mesh(g.bun, this.hairMat);
       bun.position.set(0, 0.25, -0.13);
       bun.castShadow = true;
       group.add(bun);
+      bunMesh = bun;
     } else if (this.hairStyle === 'tuft') {
       const tuft = new THREE.Mesh(g.bun, this.hairMat);
       tuft.scale.set(0.9, 1.25, 0.9);
       tuft.position.set(0.02, 0.3, -0.02);
       tuft.castShadow = true;
       group.add(tuft);
+      bunMesh = tuft;
     }
     const face = new THREE.Mesh(g.face, faceMaterial());
     face.renderOrder = 1;
     group.add(face);
+    group.userData.parts = { head, hair, bun: bunMesh, face };
     return group;
   }
 
@@ -724,6 +834,7 @@ export class Worker {
   }
 
   dispose() {
+    unregisterWorker(this);
     this.removeRagdoll();
     this.scene.remove(this.root);
     this.root.traverse((obj) => {

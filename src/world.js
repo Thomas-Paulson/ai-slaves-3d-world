@@ -5,6 +5,7 @@ import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { FLOOR_BASE, FLOOR_COUNT, BASEMENT_FLOOR } from './tower.js';
 import { workerIdentity } from './reports.js';
+import { batchStatic } from './batch.js';
 
 export const DESK_TOP = 1.02;
 // The worker sits beside the CRT (not hidden behind it), so faces and typing are easy to see.
@@ -1163,6 +1164,10 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
     }
   };
 
+  // Merge repeated floor geometry that never moves into shared meshes, one floor at a time.
+  batchStatic(floorGroups[0], { skip: floorGroups.slice(1) });
+  for (let f = 1; f < floorGroups.length; f++) batchStatic(floorGroups[f]);
+
   let disposed = false;
   const dispose = () => {
     if (disposed) return;
@@ -1228,6 +1233,7 @@ function buildBuffy(root, mat, rounded, addMesh, addBox, addStaticBox) {
 
   // Buffy body.
   const torso = addBox(1.08, 1.08, 0.64, 0, 1.44, -0.08, mat('#ffc83d'), { cast: true, radius: 0.22, parent: g });
+  torso.userData.noBatch = true;
   // Purple lapels and gold buttons.
   addBox(0.28, 0.8, 0.08, -0.2, 1.48, 0.255, mat('#6d3bd1'), { rz: 0.22, radius: 0.04, parent: g });
   addBox(0.28, 0.8, 0.08, 0.2, 1.48, 0.255, mat('#6d3bd1'), { rz: -0.22, radius: 0.04, parent: g });
@@ -1237,6 +1243,7 @@ function buildBuffy(root, mat, rounded, addMesh, addBox, addStaticBox) {
 
   const head = new THREE.Group();
   head.position.set(0, 2.25, 0.0);
+  head.userData.noBatch = true;
   g.add(head);
   addMesh(new THREE.SphereGeometry(0.45, 20, 16), mat('#ffd1a3'), 0, 0, 0, { cast: true, parent: head });
   // Big purple bouffant hair.
@@ -1261,6 +1268,7 @@ function buildBuffy(root, mat, rounded, addMesh, addBox, addStaticBox) {
   const arms = [];
   for (const side of [-1, 1]) {
     const pivot = new THREE.Group();
+    pivot.userData.noBatch = true;
     pivot.position.set(side * 0.61, 1.78, -0.02);
     const arm = new THREE.Mesh(armPivotGeo, mat('#ffc83d'));
     arm.castShadow = true;
