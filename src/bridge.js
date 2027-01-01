@@ -90,24 +90,31 @@ function normalizeProjects(raw) {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((p) => p && typeof p === 'object' && Array.isArray(p.chats))
-    .map((p) => ({
-      id: String(p.id || `${p.site || 'site'}:${p.name || 'project'}`),
-      name: String(p.name || 'Mystery Department'),
-      site: String(p.site || 'unknown'),
-      siteLabel: String(p.siteLabel || p.site || 'Unknown'),
-      chats: p.chats
-        .filter((c) => c && typeof c === 'object' && c.title)
-        .map((c) => ({
-          id: String(c.id || `${p.id}:${c.title}`),
-          title: String(c.title),
-          status: ['working', 'waiting', 'done', 'failed', 'idle'].includes(c.status) ? c.status : 'waiting',
-          lastMessage: String(c.lastMessage || ''),
-          url: String(c.url || ''),
-          active: Boolean(c.active),
-          updated: String(c.updated || c.updatedAt || ''),
-          reports: Array.isArray(c.reports) ? c.reports.filter((r) => r && typeof r === 'object') : []
-        }))
-    }))
+    .map((p) => {
+      // On-computer projects are marked local in the feed (project local: true).
+      // Their chats go to the basement floor instead of a department room.
+      const projectLocal = p.local === true || p.project === 'local' || Boolean(p.project && typeof p.project === 'object' && p.project.local === true) || p.kind === 'local' || p.onComputer === true;
+      return {
+        id: String(p.id || `${p.site || 'site'}:${p.name || 'project'}`),
+        name: String(p.name || 'Mystery Department'),
+        site: String(p.site || 'unknown'),
+        siteLabel: String(p.siteLabel || p.site || 'Unknown'),
+        local: projectLocal,
+        chats: p.chats
+          .filter((c) => c && typeof c === 'object' && c.title)
+          .map((c) => ({
+            id: String(c.id || `${p.id}:${c.title}`),
+            title: String(c.title),
+            status: ['working', 'waiting', 'done', 'failed', 'idle'].includes(c.status) ? c.status : 'waiting',
+            lastMessage: String(c.lastMessage || ''),
+            url: String(c.url || ''),
+            active: Boolean(c.active),
+            local: projectLocal || c.local === true || c.project === 'local' || Boolean(c.project && typeof c.project === 'object' && c.project.local === true),
+            updated: String(c.updated || c.updatedAt || ''),
+            reports: Array.isArray(c.reports) ? c.reports.filter((r) => r && typeof r === 'object') : []
+          }))
+      };
+    })
     .filter((p) => p.chats.length > 0);
 }
 

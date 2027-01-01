@@ -786,6 +786,38 @@ kbd {
 .ghost-btn:disabled { opacity: 0.45; cursor: default; }
 .ghost-btn:disabled:hover { background: var(--paper); }
 
+/* Lift panel: shows all floors, including the basement, while the player stands in the lift. */
+.lift-panel {
+  position: absolute;
+  right: 16px;
+  top: 74px;
+  width: 178px;
+  padding: 8px;
+  background: linear-gradient(180deg, #2b3a44, #162228);
+  border: 3px solid #8fe6dd;
+  border-radius: 16px;
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  z-index: 12;
+}
+.lift-panel-title { color: #9cefe6; font-size: 11px; font-weight: 900; letter-spacing: 1.2px; text-align: center; margin-bottom: 6px; }
+.lift-buttons { display: flex; flex-direction: column; gap: 6px; }
+.lift-btn {
+  display: flex; align-items: center; gap: 8px;
+  min-height: 38px; padding: 5px 8px;
+  border: 2px solid #0d1619; border-radius: 10px;
+  background: #e8f7f4; color: #12262a;
+  font-family: var(--font); font-weight: 900; font-size: 12px;
+  cursor: pointer; text-align: left;
+}
+.lift-btn .lift-btn-short { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: #12262a; color: #9cefe6; font-size: 13px; flex: 0 0 auto; }
+.lift-btn.current { background: #8fe6dd; border-color: #ffd447; }
+.lift-btn:active { transform: translateY(2px); }
+@media (max-width: 760px) {
+  .lift-panel { width: 156px; top: 66px; right: 10px; }
+  .lift-btn { min-height: 44px; font-size: 13px; }
+}
+
 .fatal {
   position: fixed;
   z-index: 100;

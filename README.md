@@ -43,6 +43,16 @@ At the bottom of the desk panel is **Talk to this worker (free model)**: a text 
 - The panel keeps your sent words under **You:**. The worker's reply is shown under **Worker:** when the live office feed brings it; the game never makes up a reply.
 - Your typed message, the sent words and the reply stay on screen when the 30 second feed refresh rebuilds the office, as long as that chat is still there.
 
+### Basement: local (on-computer) chats
+
+The basement is one floor below the office (floor `B`), reached by the lift. When a project in the live feed is marked local (`project.local: true` or `project.project: { local: true }`), all its chats go to the basement instead of a department room. Nothing is invented: the basement worker count always matches the local chats in the feed.
+
+- **Damp, dirty and dim**: a lower ceiling than the office floors, cold blue-green lights, concrete floor with stains and puddles, exposed ceiling pipes with a dripping pipe, hanging cables, and a boiler and fuse box with a hum and cold glow. The room tone switches to a low basement hum and an occasional pipe drip.
+- **Desk signs and hours since last move**: every basement worker keeps the same desk sign and name plate (worker name and job), and a small dark tag on the desk shows how many hours since that chat last moved (from the chat's `updated` time in the feed).
+- **Monitors face the wall**: each basement monitor faces the wall behind the desk, away from the worker, and its cold glow lands on the wall behind the desk.
+- **Same workers, same ragdoll**: basement workers use the same worker models and the same ragdoll, so tools and the whip work down there too.
+- **Lift panel**: while you stand in the lift, a lift panel lists every floor (Basement, Operations, Lobby & Reception, Break Room & Print). In the basement the panel stays beside the lift so you can ride straight back up; the `E` prompt in the lift also offers **Take the lift to Operations**.
+
 ### Ground floor: corridor signs, game launcher and Game Shop
 
 - **Corridor signs**: five chunky arrow boards stand along the Operations corridor. They point to the three ground-floor game rooms (**Operations West**, **Operations East** and the **Entrance Wing**) and, by the lift, to the **Lobby · Reception · Meeting Room** (floor 2) and the **Break Area · Break Room · Armory** (floor 3).
@@ -188,7 +198,7 @@ npm run check
 npm test
 ```
 
-`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **460 items**, including:
+`npm run check` checks the syntax of the launchers, servers, userscript and test script. `npm test` starts its own game server and bridge on free local ports with a headless browser and checks **479 items**, including:
 
 - all 18 real chat titles from `live/freebuff.json` as workers, grouped under their 9 projects, with the real statuses and the **Freebuff live, updated …** age line;
 - the 9 live departments placed in rooms on all three floors (12 live workers on Operations, 3 in the Lobby & Reception, 3 in the Break Room & Print), upper-floor workers at their own floor height, and no flat list of chat titles in the page;
@@ -209,6 +219,7 @@ npm test
 - the Armory's bat and gun coming off the wall with `E`, the bat hit making the worker say "Ow! I'm calling human resources!" and then "Buddy, I am HR." in order, and a gun hit getting a reaction line;
 - a note typed at a desk reaching `/notes` for the right chat, and `/note-result` marking it failed then sent;
 - Talk: the worker panel has a Talk box and **SEND** on desktop and phone (big touch sizes on the phone); pressing Send posts the exact typed words to `POST /api/action` with `action: "message"`, the chat id and `preset: "free"`, and carries the office key; a failed send shows the **Not sent.** line, keeps the words and shows no tick; a successful send shows **Sent ✓**; the worker's reply from the feed is shown under **Worker:**; the panel, typed draft, sent words and reply survive a feed refresh (with a changed layout and with the same layout); a whip and a PROMOTED stamp still post `whip` and `promote` through the same route; with no link, Talk calls no route and says it did not send;
+- basement: a feed with a local project puts every local chat in the basement and none in a department room, while the upstairs project keeps its room; the basement worker count matches the local chats in the feed; every basement worker keeps a desk sign, and the tag shows the hours since that chat last moved; every basement monitor faces away from its worker with its glow on the wall behind the desk; the basement room is damp, dirty and dim (low ceiling, puddles, stains, pipes, drip, cable, boiler and fuse box); the lift panel lists all four floors and rides down to the basement (`FLOOR B · BASEMENT`), then the panel on the basement shows every floor and rides back up to Operations; and a whip in the basement knocks the same worker ragdoll over and the worker gets back up to its desk;
 - the userscript parsing and starting without errors, with one `ADAPTERS` object at the top;
 - the game checks: tools, ragdolls, lift, phones, golden eggs, touch controls at phone sizes.
 
@@ -226,7 +237,7 @@ The first time, run `npx playwright install chromium` if the browser is missing.
 | `src/reports.js` | Worker names and jobs for the desk signs, report data from each chat, the report picture and report date/status helpers. |
 | `src/main.js` | Game loop, input, tools, desk panel, meeting buttons, armory pickups, launcher screen, Game Shop look card, build mode hooks, badge. |
 | `src/build.js` | Build mode (`BuildMode`, `BUILD_ITEMS`, `BUILD_STORAGE_KEY`): the sandbox tray, item meshes, placing, selecting, moving, turning, binning, sandbox agent workers, saving/loading/reset in browser storage, tray UI and the `window.__office.build` inspection API. |
-| `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, desk signs, departments. `world.js` places each department in a glass-walled room with a big wall screen (`ROOM_DEFS`, `computeLayout`); workers and desks work on every floor. `props.js` adds each desk's glowing PC tower and small plant (`getDeskSummary`); `worker.js` adds typing arms and the staggered coffee sip. |
+| `src/worker.js`, `src/props.js`, `src/world.js` | Workers, desks, CRTs, desk signs, departments. `world.js` places each department in a glass-walled room with a big wall screen (`ROOM_DEFS`, `computeLayout`); local (on-computer) projects go to the basement instead (`BASEMENT_STYLE`). `props.js` adds each desk's glowing PC tower and small plant (`getDeskSummary`), and for basement desks the wall glow, hours-since-last-move tag and monitor facing data; `worker.js` adds typing arms and the staggered coffee sip. |
 | `src/audio.js`, `src/soundkit.js` | `audio.js` is the game's sound mixer: it plays the wired actions (whip, place, pickup, phone ring and answer, desk typing, lift) from the procedural sound kit in `soundkit.js`, with a small random pitch, and keeps the older built-in sounds as fallback. `soundkit.js` is the finished sound kit copy (no audio files). |
 | `src/tower.js`, `src/phones.js`, `src/eggs.js`, `src/lighting.js`, `src/chatter.js`, `src/tools.js` | The other floors, lift, phones, eggs, lighting, sound, chatter and tools. `tower.js` also builds the Meeting Room (`MEETING_BUTTONS`, five labelled buttons and a live screen), the Armory (bat and gun wall mounts), the ground-floor corridor signs (`CORRIDOR_SIGNS`), launcher screen (`LAUNCHER`), Game Shop (`GAME_SHOP`, `SHOP_GAMES`, six boxed games with drawn covers), and the floor-3 break area lounge (`BREAK_AREA`: couch, coffee table, sign, next to the vending machine and water cooler). |
 | `userscript/buffy-office-bridge.user.js` | Tampermonkey script for Freebuff, Claude and ChatGPT. `ADAPTERS` at the top holds the selectors. |

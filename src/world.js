@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { FLOOR_BASE } from './tower.js';
+import { FLOOR_BASE, FLOOR_COUNT, BASEMENT_FLOOR } from './tower.js';
 import { workerIdentity } from './reports.js';
 
 export const DESK_TOP = 1.02;
@@ -16,6 +16,14 @@ export const DAIS = { minX: -9, maxX: 9, minZ: -27.0, maxZ: -17.2, height: 0.38,
 export const MAX_DEPTS = 18;
 export const MAX_PER_DEPT = 15;
 export const MAX_WORKERS = 48;
+export const BASEMENT_ROWS = 4;
+export const BASEMENT_COLS = 16;
+export const BASEMENT_STYLE = { main: '#3a8f8a', dark: '#17393b', light: '#b8e6e0' };
+
+export function isLocalProject(project) {
+  if (!project || typeof project !== 'object') return false;
+  return project.local === true || project.project === 'local' || Boolean(project.project && typeof project.project === 'object' && project.project.local === true) || project.kind === 'local' || project.onComputer === true;
+}
 
 const DEPT_STYLES = [
   { main: '#ff8a3d', dark: '#b34a12', light: '#ffe0c2' },
@@ -129,10 +137,14 @@ function packDesks(zone, k) {
   return out;
 }
 
-/** Lay out departments (one per project) in the rooms of the three floors, and one spot per chat. */
+/** Lay out departments (one per project) in the rooms of the three floors, and one spot per chat.
+ *  Projects marked local (on-computer chats) go to the basement floor instead of a room. */
 export function computeLayout(projects) {
-  const list = (Array.isArray(projects) ? projects : []).slice(0, MAX_DEPTS);
-  const hiddenDepts = Math.max(0, (projects?.length || 0) - list.length);
+  const allProjects = Array.isArray(projects) ? projects : [];
+  const normalProjects = allProjects.filter((p) => !isLocalProject(p));
+  const localProjects = allProjects.filter((p) => isLocalProject(p));
+  const list = normalProjects.slice(0, MAX_DEPTS);
+  const hiddenDepts = Math.max(0, normalProjects.length - list.length);
   const counts = list.map((p) => (Array.isArray(p?.chats) ? p.chats.length : 0));
 
   // Build room slots: every room once, plus a second slot in the rooms that split best
@@ -239,10 +251,95 @@ export function computeLayout(projects) {
     departments.push(dept);
   });
 
+  // ---------- Basement: every chat in a local (on-computer) project ----------
+  const basementDepartments = [];
+  const basementSpots = [];
+  let basementOverflow = 0;
+  const LOCAL_PER_PROJECT = 15;
+  let localIndex = 0;
+  localProjects.forEach((project, li) => {
+    const style = BASEMENT_STYLE;
+    const baseY = FLOOR_BASE[BASEMENT_FLOOR];
+    const dept = {
+      index: 100 + li,
+      id: project.id,
+      name: project.name,
+      site: project.site,
+      siteLabel: project.siteLabel || project.site || '',
+      style,
+      floor: BASEMENT_FLOOR,
+      baseY,
+      room: 'Basement',
+      basement: true,
+      centerX: 0,
+      centerZ: 0,
+      frontZ: 26.5,
+      backZ: -24.8,
+      halfW: 26,
+      width: 52,
+      depth: 51,
+      capacity: BASEMENT_ROWS * BASEMENT_COLS,
+      spotIds: [],
+      overflow: 0
+    };
+    const allChats = Array.isArray(project.chats) ? project.chats : [];
+    const roomLeft = Math.max(0, MAX_WORKERS - spots.length - basementSpots.length);
+    const take = Math.min(allChats.length, LOCAL_PER_PROJECT, roomLeft);
+    const chats = allChats.slice(0, take);
+    chats.forEach((chat, ci) => {
+      const row = Math.floor(localIndex / BASEMENT_COLS);
+      const col = localIndex % BASEMENT_COLS;
+      if (row >= BASEMENT_ROWS) return;
+      const ident = workerIdentity(chat, project);
+      const x = -24.35 + col * 2.92;
+      const deskZ = 25.55 - row * 8.0;
+      const wallZ = row === 0 ? 26.68 : deskZ + 1.05;
+      const spot = {
+        key: `${project.id}::${chat.id}`,
+        id: `${project.id}::${chat.id}`,
+        chat,
+        project: { id: project.id, name: project.name, site: project.site, siteLabel: project.siteLabel },
+        workerName: ident.name,
+        job: ident.job,
+        dept,
+        floor: BASEMENT_FLOOR,
+        baseY,
+        basement: true,
+        wallZ,
+        indexInDept: ci,
+        index: spots.length + basementSpots.length,
+        x,
+        deskZ,
+        seatX: x + SEAT_DX,
+        seatZ: deskZ - SEAT_BACK,
+        chairZ: deskZ - SEAT_BACK,
+        style,
+        paperActive: false,
+        screen: null,
+        plate: null
+      };
+      basementSpots.push(spot);
+      dept.spotIds.push(spot.key);
+      localIndex++;
+    });
+    dept.overflow = allChats.length - dept.spotIds.length;
+    basementOverflow += Math.max(0, dept.overflow);
+    basementDepartments.push(dept);
+  });
+  for (const sp of basementSpots) spots.push(sp);
+
   return {
     departments,
+    basementDepartments,
+    basementSpots,
+    basement: {
+      floor: BASEMENT_FLOOR,
+      projects: basementDepartments.map((d) => ({ id: d.id, name: d.name, chats: d.spotIds.length, overflow: d.overflow })),
+      spots: basementSpots.length,
+      localChats: localProjects.reduce((n, p) => n + (Array.isArray(p.chats) ? p.chats.length : 0), 0)
+    },
     spots,
-    overflowTotal,
+    overflowTotal: overflowTotal + basementOverflow,
     hiddenDepts,
     bossPoint: new THREE.Vector3(0, 2.05, -23.35)
   };
@@ -819,15 +916,17 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
   }
 
   // ---------- Departments: one room per project, spread over the three floors ----------
-  const floorGroups = [root, new THREE.Group(), new THREE.Group()];
-  for (let f = 1; f < 3; f++) {
-    floorGroups[f].name = `dept-floor-${f}`;
-    floorGroups[f].position.y = FLOOR_BASE[f];
-    scene.add(floorGroups[f]);
-    // Ragdolls and loose props on the upper floors need a solid floor too.
+  const floorGroups = [root];
+  for (let f = 1; f < FLOOR_COUNT; f++) {
+    const fg = new THREE.Group();
+    fg.name = `dept-floor-${f}`;
+    fg.position.y = FLOOR_BASE[f];
+    scene.add(fg);
+    floorGroups.push(fg);
+    // Ragdolls and loose props on the other floors need a solid floor too.
     addStaticBox(30, 0.5, 28, 0, FLOOR_BASE[f] - 0.5, 0);
   }
-  const floorObstacles = [[], [], []];
+  const floorObstacles = Array.from({ length: FLOOR_COUNT }, () => []);
   const spotByKey = new Map(layout.spots.map((sp) => [sp.key, sp]));
   const roomScreens = [];
 
@@ -956,6 +1055,14 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
     }
   }
 
+  // Basement desks are solid for the player, like the department desks.
+  for (const spot of layout.spots) {
+    if (spot.floor !== BASEMENT_FLOOR) continue;
+    const rect = { minX: spot.x - 0.88, maxX: spot.x + 0.88, minZ: spot.deskZ - 0.46, maxZ: spot.deskZ + 0.46 };
+    floorObstacles[BASEMENT_FLOOR].push(rect);
+    if (tower) tower.addCollider(BASEMENT_FLOOR, rect);
+  }
+
   // Small hanging bunting between the front row areas, just for colour.
   {
     const colors = ['#ffd447', '#ff5d8f', '#4b8dff', '#45c96b', '#ff8a3d'];
@@ -1014,7 +1121,7 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
   const isFree = (x, z, margin) => isFreeOn(0, x, z, margin);
 
   const findFreeSpot = (x, z, floor = 0) => {
-    const f = clamp(Math.round(Number(floor) || 0), 0, 2);
+    const f = clamp(Math.round(Number(floor) || 0), 0, FLOOR_COUNT - 1);
     const margin = f === 0 ? OCC_MARGIN : 0.5;
     const bounds = f === 0 ? { minX: HALL.minX + 0.8, maxX: HALL.maxX - 0.8, minZ: -16.4, maxZ: HALL.maxZ - 0.8 } : { minX: -25.8, maxX: 25.8, minZ: -23.8, maxZ: 25.2 };
     const cx = clamp(x, bounds.minX, bounds.maxX);
@@ -1032,7 +1139,7 @@ export function createOffice(scene, physicsWorld, layout, tower = null) {
   };
 
   const setVisibleFloor = (level) => {
-    const f = clamp(Math.round(Number(level) || 0), 0, 2);
+    const f = clamp(Math.round(Number(level) || 0), 0, FLOOR_COUNT - 1);
     floorGroups.forEach((g, i) => { g.visible = i === f; });
   };
 

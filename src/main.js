@@ -8,7 +8,7 @@ import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
 import { Sfx } from './audio.js';
 import { fetchOffice, fetchLiveFeed, sendNote, sendAction, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS, DIRECT_MODE } from './bridge.js';
 import { createLightingRig } from './lighting.js';
-import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, BREAK_AREA, drawGameCover } from './tower.js';
+import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, BASEMENT_FLOOR, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, BREAK_AREA, drawGameCover } from './tower.js';
 import { EggSystem } from './eggs.js';
 import { PhoneSystem } from './phones.js';
 import { ChatterPack } from './chatter.js';
@@ -20,6 +20,7 @@ const dom = {
   game: $('game'), overlay: $('overlay'), startBtn: $('startBtn'), fallbackBtn: $('fallbackBtn'),
   overlayNote: $('overlayNote'), errorBox: $('errorBox'), modeBadge: $('modeBadge'), stats: $('stats'), sourceLine: $('sourceLine'),
   floorBadge: $('floorBadge'), eggBadge: $('eggBadge'), hintStrip: $('hintStrip'),
+  liftPanel: $('liftPanel'), liftButtons: $('liftButtons'),
   crosshair: $('crosshair'), hitMark: $('hitMark'), prompt: $('prompt'), toast: $('toast'),
   bubbles: $('bubbles'), fps: $('fps'), hotbar: $('hotbar'), panel: $('panel'), panelClose: $('panelClose'),
   panelStatus: $('panelStatus'), panelSite: $('panelSite'), panelTitle: $('panelTitle'),
@@ -355,7 +356,8 @@ function updateStats() {
     else awake++;
   }
   const overflow = state.layout?.overflowTotal || 0;
-  dom.stats.textContent = `${workers.length} workers · ${depts} departments · ${typing} typing · ${snoozing} snoozing${dizzy ? ` · ${dizzy} dizzy` : ''}${overflow ? ` · +${overflow} in the cloud` : ''}`;
+  const inBasement = workers.filter((w) => w.spot && (w.spot.floor || 0) === BASEMENT_FLOOR).length;
+  dom.stats.textContent = `${workers.length} workers · ${depts} departments · ${typing} typing · ${snoozing} snoozing${dizzy ? ` · ${dizzy} dizzy` : ''}${inBasement ? ` · ${inBasement} in basement` : ''}${overflow ? ` · +${overflow} in the cloud` : ''}`;
 }
 
 function updateFps(dt, frames) {
@@ -423,7 +425,7 @@ function updateBubbles() {
 // ---------- Building / rebuilding the office ----------
 function signatureOf(projects) {
   return (projects || [])
-    .map((p) => [p.id, p.site, p.siteLabel || '', p.name, (p.chats || []).map((c) => `${c.id}:${c.title}`).join(',')].join('|'))
+    .map((p) => [p.id, p.site, p.siteLabel || '', p.name, p.local ? 'local' : '', (p.chats || []).map((c) => `${c.id}:${c.title}`).join(',')].join('|'))
     .join('||');
 }
 
@@ -581,7 +583,10 @@ function applyOffice(data, badgeMode) {
     for (const w of state.workers) {
       const project = projects.find((p) => p.id === w.spot.project.id);
       const chat = project?.chats.find((c) => c.id === w.chatId);
-      if (chat) w.setData(chat);
+      if (chat) {
+        w.setData(chat);
+        if (w.spot.basement && state.props?.updateStaleTag) state.props.updateStaleTag(w.spot, chat.updated);
+      }
     }
     if (state.office && state.office.updateRoomScreens) state.office.updateRoomScreens(projects);
     updateStats();
@@ -837,7 +842,59 @@ function pickAim({ range, coneCos, kinds }) {
   return best;
 }
 
+// The lift panel shows every floor, including the basement, while the player stands in the lift.
+function updateLiftPanel() {
+  const panel = dom.liftPanel;
+  if (!panel) return;
+  const lift = state.tower?.lift;
+  const inCabin = Boolean(lift && lift.isInside(player.x, player.z));
+  // In the basement the panel stays on screen beside the lift too, so riding back up is easy.
+  const atBasementLift = Boolean(lift && lift.currentFloor === BASEMENT_FLOOR && Math.abs(player.x - LIFT.x) < 2.4 && player.z > 19.6 && player.z < 25.8);
+  const show = Boolean(lift && isPlaying() && !state.panelOpen && !state.lookOpen && (inCabin || atBasementLift));
+  panel.classList.toggle('hidden', !show);
+  if (!show) return;
+  const cur = lift.currentFloor;
+  const target = lift.phase === 'moving' || lift.phase === 'closing' ? lift.targetFloor : cur;
+  for (const b of panel.querySelectorAll('button[data-floor]')) {
+    const level = Number(b.dataset.floor);
+    b.classList.toggle('current', level === target);
+    b.setAttribute('aria-pressed', level === target ? 'true' : 'false');
+  }
+}
+
+function buildLiftPanelButtons() {
+  if (!dom.liftButtons) return;
+  dom.liftButtons.textContent = '';
+  const floors = [...Array(FLOOR_COUNT).keys()].sort((a, b) => {
+    const rank = (f) => (f === BASEMENT_FLOOR ? 0 : f + 1);
+    return rank(a) - rank(b);
+  });
+  for (const level of floors) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'lift-btn';
+    b.id = `liftButton-${level}`;
+    b.dataset.floor = String(level);
+    b.setAttribute('aria-label', `Take the lift to floor ${FLOOR_SHORT[level]} ${FLOOR_NAMES[level]}`);
+    const short = document.createElement('span');
+    short.className = 'lift-btn-short';
+    short.textContent = FLOOR_SHORT[level];
+    const name = document.createElement('span');
+    name.textContent = FLOOR_NAMES[level];
+    b.append(short, name);
+    b.addEventListener('click', (event) => {
+      event.preventDefault();
+      const lift = state.tower?.lift;
+      if (!lift) return;
+      lift.goTo(level, { playerInside: true });
+      updateLiftPanel();
+    });
+    dom.liftButtons.appendChild(b);
+  }
+}
+
 function updateAimUi() {
+  updateLiftPanel();
   if (!isPlaying() || !state.office) {
     hidePrompt();
     dom.crosshair.classList.remove('hot');
@@ -2310,8 +2367,9 @@ window.__office = {
       projects: (state.layout?.departments || []).map((d) => ({ name: d.name, site: d.site, chats: d.spotIds.length, overflow: d.overflow, floor: d.floor, room: d.room })),
       rooms: (state.layout?.departments || []).map((d) => ({ name: d.name, floor: d.floor, room: d.room, cx: d.centerX, cz: d.centerZ, width: d.width, depth: d.depth })),
       workerFloors: [0, 1, 2].map((f) => state.workers.filter((w) => (w.spot.floor || 0) === f).length),
+      basementWorkers: state.workers.filter((w) => w.spot && (w.spot.floor || 0) === BASEMENT_FLOOR).length,
       workers: state.workers.length,
-      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, name: w.workerName || '', job: w.job || '', status: w.status, state: w.state, mood: w.effectiveMood(), floor: w.spot.floor || 0 })),
+      workerList: state.workers.map((w) => ({ id: w.id, title: w.title, name: w.workerName || '', job: w.job || '', status: w.status, state: w.state, mood: w.effectiveMood(), floor: w.spot.floor || 0, basement: Boolean(w.spot.basement), hoursSinceMove: w.spot.basement ? (w.spot.staleHours ?? null) : null })),
       selectedTool: state.selectedTool,
       weapons: { ...state.weapons },
       meeting: meetingInfo(),
@@ -2491,7 +2549,9 @@ window.__office = {
   getExtras() {
     const eggs = state.eggs ? state.eggs.list() : [];
     return {
-      floors: state.tower ? state.tower.floorsInfo : [],
+      // Keep the original three office floors in `floors`; the basement is reported separately.
+      floors: state.tower ? state.tower.floorsInfo.slice(0, 3) : [],
+      basementFloor: state.tower && state.tower.floorsInfo[3] ? { ...state.tower.floorsInfo[3] } : null,
       eggsTotal: eggs.length,
       eggsFound: state.eggs ? state.eggs.foundCount : 0,
       eggsByFloor: [0, 1, 2].map((f) => eggs.filter((e) => e.floor === f).length),
@@ -2508,8 +2568,45 @@ window.__office = {
       }
     };
   },
+  basement() {
+    const workers = state.workers.filter((w) => w.spot && w.spot.basement);
+    const monitors = state.props?.getBasementMonitors ? state.props.getBasementMonitors() : [];
+    const deptIds = new Set((state.layout?.departments || []).map((d) => d.id));
+    const localChats = (state.projects || []).filter((p) => p && p.local).reduce((n, p) => n + (Array.isArray(p.chats) ? p.chats.length : 0), 0);
+    return {
+      floor: BASEMENT_FLOOR,
+      name: FLOOR_NAMES[BASEMENT_FLOOR],
+      short: FLOOR_SHORT[BASEMENT_FLOOR],
+      baseY: FLOOR_BASE[BASEMENT_FLOOR],
+      projects: (state.layout?.basement?.projects || []).map((p) => ({ ...p })),
+      localChats,
+      count: workers.length,
+      inDepartments: workers.filter((w) => deptIds.has(w.spot.project.id)).length,
+      room: state.tower?.basementInfo ? { ...state.tower.basementInfo } : null,
+      monitors,
+      workers: workers.map((w) => ({
+        id: w.id,
+        title: w.title,
+        floor: w.spot.floor,
+        name: w.workerName || '',
+        job: w.job || '',
+        ragdoll: Boolean(w.ragdoll),
+        deskSign: Boolean(w.spot.plate && w.spot.plate.mesh.visible),
+        staleText: w.spot.staleTag ? w.spot.staleTag.state.text : '',
+        hoursSinceMove: w.spot.staleHours ?? null,
+        wallZ: w.spot.wallZ,
+        deskZ: w.spot.deskZ
+      }))
+    };
+  },
   lift: {
     snapshot() { return state.tower ? state.tower.lift.snapshot() : null; },
+    panel() {
+      const lift = state.tower?.lift;
+      const data = lift ? lift.panel() : { floors: [], currentFloor: 0, targetFloor: 0, phase: 'idle' };
+      const buttons = dom.liftPanel ? [...dom.liftPanel.querySelectorAll('button[data-floor]')].map((b) => ({ level: Number(b.dataset.floor), text: b.textContent, current: b.classList.contains('current') })) : [];
+      return { ...data, visible: Boolean(dom.liftPanel && !dom.liftPanel.classList.contains('hidden')), buttons };
+    },
     goTo(level, opts = {}) { return state.tower ? state.tower.lift.goTo(level, opts) : false; },
     callTo(level) { return state.tower ? state.tower.lift.callTo(level) : false; },
     openDoors() { return state.tower ? state.tower.lift.openDoors() : false; },
@@ -2649,6 +2746,7 @@ function boot() {
     }
   });
   state.build.onCloseRequest = () => closeBuildMode();
+  buildLiftPanelButtons();
   // Put back the things and agents saved in the browser from the last visit.
   state.build.load();
   state.tower.onFloorChange = (level, opts) => applyFloorChange(level, opts);

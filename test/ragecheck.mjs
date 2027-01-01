@@ -2011,6 +2011,115 @@ async function main() {
     await talkPhoneCtx.close();
     check(errorsTalk.length === 0 && errorsNoLink.length === 0 && errorsTalkPhone.length === 0, 'the Talk pages have no uncaught errors', [...errorsTalk, ...errorsNoLink, ...errorsTalkPhone].join(' | '));
 
+    // ---------- 12. Basement: local (on-computer) chats in a damp basement ----------
+    console.log('\n[12] Basement: local chats on a damp floor below the office');
+    const bNow = Date.now();
+    const hrsAgo = (h) => new Date(bNow - h * 3600000).toISOString();
+    const basementFeed = {
+      updatedAt: new Date().toISOString(),
+      source: 'freebuff',
+      projects: [
+        { name: 'Above Ground', chats: [{ id: 'ag-1', title: 'Above ground chat', status: 'working', lastMessage: 'Upstairs.', updated: hrsAgo(0.2) }] },
+        { name: 'On-Computer Notes', project: { local: true }, chats: [
+          { id: 'loc-1', title: 'Local chat one', status: 'working', lastMessage: 'In the basement.', updated: hrsAgo(5.2) },
+          { id: 'loc-2', title: 'Local chat two', status: 'done', lastMessage: 'Down here.', updated: hrsAgo(26.1) },
+          { id: 'loc-3', title: 'Local chat three', status: 'waiting', lastMessage: 'Damp.', updated: hrsAgo(0.4) }
+        ] }
+      ]
+    };
+    const localChatsInFeed = basementFeed.projects.filter((p) => p.project && p.project.local === true).reduce((n, p) => n + p.chats.length, 0);
+    const errorsBasement = [];
+    const basementCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await basementCtx.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(basementFeed) }));
+    const bpg = await openGame(basementCtx, pageUrl, errorsBasement);
+    await waitFor(() => bpg.evaluate(() => window.__office.getState().badgeMode === 'feed' && window.__office.getState().workers === 4), 'the basement feed office', 12000);
+    await bpg.evaluate(() => { const o = window.__office; o.debugFallback(); o.step(0.05); });
+
+    const baseInfo = await bpg.evaluate(() => {
+      const o = window.__office;
+      const s = o.getState();
+      const b = o.basement();
+      return { state: s, basement: b, signs: o.getDeskSigns(), extras: o.getExtras() };
+    });
+    const localTitles = ['Local chat one', 'Local chat two', 'Local chat three'];
+    const localWorkers = baseInfo.state.workerList.filter((w) => localTitles.includes(w.title));
+    check(localWorkers.length === 3 && localWorkers.every((w) => w.floor === 3 && w.basement === true), 'every local chat worker stands on the basement floor', JSON.stringify(localWorkers));
+    check(!baseInfo.state.projects.some((p) => p.name === 'On-Computer Notes') && !baseInfo.state.rooms.some((r) => r.name === 'On-Computer Notes') && baseInfo.basement.inDepartments === 0, 'local chats sit in the basement and not in a department room', JSON.stringify({ projects: baseInfo.state.projects.map((p) => p.name), inDepts: baseInfo.basement.inDepartments }));
+    check(baseInfo.state.projects.length === 1 && baseInfo.state.projects[0].name === 'Above Ground' && baseInfo.state.workerList.find((w) => w.title === 'Above ground chat').floor !== 3, 'the upstairs project still uses its department room', JSON.stringify(baseInfo.state.projects));
+    check(baseInfo.basement.count === localChatsInFeed && baseInfo.basement.localChats === localChatsInFeed && baseInfo.state.basementWorkers === localChatsInFeed, 'the basement worker count matches the local chats in the feed', JSON.stringify({ count: baseInfo.basement.count, localChats: baseInfo.basement.localChats, feed: localChatsInFeed }));
+    check(baseInfo.extras.basementFloor && baseInfo.extras.basementFloor.level === 3 && baseInfo.extras.basementFloor.name === 'Basement' && baseInfo.extras.basementFloor.short === 'B' && baseInfo.extras.basementFloor.baseY < 0 && baseInfo.extras.floors.length === 3, 'the basement is a fourth floor below the office, reported beside the original three floors', JSON.stringify({ basement: baseInfo.extras.basementFloor, floors: baseInfo.extras.floors.length }));
+    check(baseInfo.signs.filter((s) => s.floor === 3).length === 3 && baseInfo.basement.workers.every((w) => w.deskSign && w.name.trim().length > 2 && w.job.trim().length > 2), 'every basement worker keeps a desk sign with a name and a job', JSON.stringify(baseInfo.basement.workers.map((w) => w.name)));
+    const staleByTitle = Object.fromEntries(baseInfo.basement.workers.map((w) => [w.title, { hours: w.hoursSinceMove, text: w.staleText }]));
+    check(staleByTitle['Local chat one'].hours === 5 && staleByTitle['Local chat two'].hours === 26 && staleByTitle['Local chat three'].hours === 0 && /5 h since last move/.test(staleByTitle['Local chat one'].text) && /26 h since last move/.test(staleByTitle['Local chat two'].text) && /under 1 h/.test(staleByTitle['Local chat three'].text), 'each basement desk shows how many hours since that chat last moved', JSON.stringify(staleByTitle));
+    const mon = baseInfo.basement.monitors;
+    check(mon.length === 3 && mon.every((m) => m.dot < -0.8 && m.facing[2] > 0.9 && m.worker[2] < m.screen[2]), 'every basement monitor faces away from its worker', JSON.stringify(mon.map((m) => ({ t: m.title, dot: Number(m.dot.toFixed(2)), f: m.facing[2] }))));
+    check(mon.every((m) => m.glow && m.glowPos && m.wallZ > m.screen[2] && Math.abs(m.glowPos[2] - m.wallZ) < 0.2 && m.deskSign), 'the monitor glow lands on the wall behind each basement desk', JSON.stringify(mon.map((m) => ({ glow: m.glow, wallZ: m.wallZ, screenZ: Number(m.screen[2].toFixed(2)) }))));
+    const room = baseInfo.basement.room;
+    check(room && room.ceilingY < 4.5 && room.cold === true && room.puddles >= 3 && room.stains >= 2 && room.pipes >= 2 && room.drip && room.drip.animated && room.cables >= 4 && room.boiler && room.boiler.hum && room.fuseBox && room.fuseBox.hum && room.lights >= 4, 'the basement is damp, dirty and dim: low ceiling, puddles, stains, pipes, drip, cable, boiler and fuse box', JSON.stringify(room));
+
+    // Ride the lift down to the basement with the lift panel, then ride back up.
+    await bpg.evaluate(() => { const o = window.__office; o.debugFloor(0); o.debugTeleport(23.4, 23.6, 0, 0); o.step(0.1); });
+    const panelAtStart = await bpg.evaluate(() => ({ panel: window.__office.lift.panel(), badge: document.getElementById('floorBadge').textContent }));
+    check(panelAtStart.panel.visible && panelAtStart.panel.buttons.length === 4 && panelAtStart.panel.buttons.map((b) => b.level).join(',') === '3,0,1,2' && panelAtStart.panel.buttons.some((b) => /Basement/.test(b.text)), 'standing in the lift shows a lift panel with all four floors, including the basement', JSON.stringify(panelAtStart.panel.buttons));
+    await bpg.evaluate(() => document.getElementById('liftButton-3').click());
+    const rideToBasement = await bpg.evaluate(() => {
+      const o = window.__office;
+      let sawMoving = false;
+      let minCamY = 0;
+      for (let i = 0; i < 60; i++) {
+        o.step(0.25);
+        const s = o.getState();
+        if (s.lift.phase === 'moving') sawMoving = true;
+        minCamY = Math.min(minCamY, s.camera.y);
+        if (s.floor === 3) break;
+      }
+      o.step(0.5);
+      const s = o.getState();
+      return { sawMoving, minCamY, state: s, badge: document.getElementById('floorBadge').textContent, prompt: document.getElementById('prompt').textContent, extras: o.getExtras(), panel: o.lift.panel() };
+    });
+    check(rideToBasement.sawMoving && rideToBasement.state.floor === 3 && rideToBasement.state.floorName === 'Basement' && rideToBasement.badge === 'FLOOR B · BASEMENT' && rideToBasement.state.lift.currentFloor === 3 && rideToBasement.state.lift.doorsOpen === true, 'the lift panel takes the player down to the basement floor', JSON.stringify({ floor: rideToBasement.state.floor, badge: rideToBasement.badge, lift: rideToBasement.state.lift }));
+    check(Math.abs(rideToBasement.state.camera.y + 4.92) < 0.25 && rideToBasement.minCamY < -3, 'the camera goes down below the office to the basement floor height', JSON.stringify({ camY: rideToBasement.state.camera.y, minCamY: rideToBasement.minCamY }));
+    check(rideToBasement.panel.visible && rideToBasement.panel.buttons.length === 4 && rideToBasement.panel.currentFloor === 3 && rideToBasement.panel.buttons.some((b) => b.level === 3 && b.current), 'the lift panel on the basement shows all floors with the basement button lit', JSON.stringify(rideToBasement.panel.buttons));
+    await bpg.evaluate(() => { const o = window.__office; o.debugTeleport(23.4, 23.6, 0, 0); o.step(0.1); });
+    const basementLiftPrep = await bpg.evaluate(() => ({ prompt: document.getElementById('prompt').textContent, panel: window.__office.lift.panel() }));
+    check(/Take the lift to Operations/.test(basementLiftPrep.prompt) && basementLiftPrep.panel.visible && basementLiftPrep.panel.buttons.length === 4, 'in the basement the lift prompt offers the ride back up and the panel still shows every floor', basementLiftPrep.prompt);
+    await bpg.evaluate(() => document.getElementById('liftButton-0').click());
+    const rideUpFromBasement = await bpg.evaluate(() => {
+      const o = window.__office;
+      for (let i = 0; i < 60; i++) {
+        o.step(0.25);
+        if (o.getState().floor === 0) break;
+      }
+      o.step(0.5);
+      const s = o.getState();
+      return { state: s, badge: document.getElementById('floorBadge').textContent, extras: o.getExtras(), panel: o.lift.panel() };
+    });
+    check(rideUpFromBasement.state.floor === 0 && rideUpFromBasement.state.floorName === 'Operations' && rideUpFromBasement.state.lift.currentFloor === 0 && rideUpFromBasement.badge === 'FLOOR 1 · OPERATIONS' && rideUpFromBasement.extras.audio.roomLevel === 0, 'the basement lift panel rides back up to Operations', JSON.stringify({ floor: rideUpFromBasement.state.floor, badge: rideUpFromBasement.badge, roomLevel: rideUpFromBasement.extras.audio.roomLevel }));
+
+    // Same worker model and ragdoll in the basement: a whip works down there too.
+    await bpg.evaluate(() => { const o = window.__office; o.debugFloor(3); o.step(0.05); });
+    const basementWhip = await bpg.evaluate(() => {
+      const o = window.__office;
+      const w = o.getState().workerList.find((x) => x.title === 'Local chat one');
+      const hit = o.hitWorker(w.id, 'whip');
+      o.step(0.2);
+      const pos = o.getWorkerPositions().find((p) => p.id === w.id);
+      return { hit, ragdoll: Boolean(pos.ragdoll), state: pos.state, floor: o.getState().floor, y: pos.torso[1] };
+    });
+    check(basementWhip.hit.ok && basementWhip.ragdoll && basementWhip.state === 'ragdoll' && basementWhip.y < 0, 'a whip in the basement works on the same worker model and ragdoll', JSON.stringify(basementWhip));
+    await bpg.evaluate(() => { const o = window.__office; o.step(5); o.step(3); });
+    const basementBack = await bpg.evaluate(() => {
+      const o = window.__office;
+      const w = o.getState().workerList.find((x) => x.title === 'Local chat one');
+      const pos = o.getWorkerPositions().find((p) => p.id === w.id);
+      const b = o.basement();
+      return { state: pos.state, ragdoll: Boolean(pos.ragdoll), floor: w.floor, count: b.count, signs: b.workers.every((x) => x.deskSign) };
+    });
+    check(basementBack.state === 'desk' && !basementBack.ragdoll && basementBack.floor === 3 && basementBack.count === 3 && basementBack.signs, 'the basement worker gets back up to the same desk with the sign and name plate', JSON.stringify(basementBack));
+    check(errorsBasement.length === 0, 'the basement page has no uncaught errors', errorsBasement.join(' | '));
+    await bpg.close();
+    await basementCtx.close();
+
     console.log(`\nAll ${passed} checks passed.`);
   } catch (err) {
     console.error(`\nFAILED: ${(err && err.stack) || err}`);

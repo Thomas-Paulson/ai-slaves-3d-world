@@ -208,6 +208,77 @@ function makeScreen(spot, root) {
   return screen;
 }
 
+function staleHoursFrom(updated) {
+  const t = Date.parse(updated || '');
+  if (!Number.isFinite(t)) return null;
+  return Math.max(0, Math.floor((Date.now() - t) / 3600000));
+}
+
+function staleText(hours) {
+  if (hours === null || hours === undefined) return 'no move time';
+  if (hours < 1) return 'under 1 h since last move';
+  return `${hours} h since last move`;
+}
+
+function makeGlowTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 180;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(128, 96, 8, 128, 96, 120);
+  g.addColorStop(0, 'rgba(150, 245, 235, 0.9)');
+  g.addColorStop(0.45, 'rgba(80, 180, 176, 0.42)');
+  g.addColorStop(1, 'rgba(20, 60, 60, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 180);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeStaleTag(spot, root) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 144;
+  const ctx = canvas.getContext('2d');
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  const material = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.76, 0.21), material);
+  const baseY = Number(spot.baseY) || 0;
+  mesh.position.set(spot.x, DESK_TOP - 0.2 + baseY, spot.deskZ + 0.44);
+  mesh.renderOrder = 2;
+  mesh.name = `stale-tag-${spot.index}`;
+  root.add(mesh);
+  const state = { hours: staleHoursFrom(spot.chat.updated), text: '' };
+  function paint(hours) {
+    state.hours = hours;
+    state.text = staleText(hours);
+    ctx.fillStyle = '#102224';
+    ctx.fillRect(0, 0, 512, 144);
+    ctx.strokeStyle = '#5fbdb6';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, 502, 134);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const big = hours === null ? '?' : hours < 1 ? '<1' : String(hours);
+    ctx.fillStyle = '#9cefe6';
+    ctx.font = '900 64px "Trebuchet MS", Verdana, sans-serif';
+    ctx.fillText(big, 116, 74);
+    ctx.fillStyle = '#d9f7f3';
+    ctx.font = '900 30px "Trebuchet MS", Verdana, sans-serif';
+    ctx.fillText(hours !== null && hours < 1 ? 'HOUR' : 'HOURS', 116, 118);
+    ctx.textAlign = 'left';
+    ctx.font = '800 28px "Trebuchet MS", Verdana, sans-serif';
+    ctx.fillText('SINCE LAST', 224, 54);
+    ctx.fillText('MOVE', 224, 94);
+    texture.needsUpdate = true;
+  }
+  paint(state.hours);
+  return { mesh, texture, material, state, paint };
+}
+
 function makePlate(spot, root) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -452,6 +523,27 @@ export class PropSystem {
       spot.plate = makePlate(spot, this.root);
       this.plateMeshes.push(spot.plate.mesh);
 
+      // Basement desks: the monitor faces the wall away from the worker, and its glow
+      // lands on the wall behind the desk. A tag shows how many hours since the chat moved.
+      if (spot.basement) {
+        if (!this.glowTexture) this.glowTexture = makeGlowTexture();
+        const glow = new THREE.Mesh(
+          new THREE.PlaneGeometry(2.5, 1.75),
+          new THREE.MeshBasicMaterial({ map: this.glowTexture, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+        );
+        glow.position.set(spot.x, baseY + 1.42, spot.wallZ - 0.015);
+        glow.rotation.y = Math.PI;
+        glow.name = `wall-glow-${i}`;
+        glow.renderOrder = 1;
+        this.root.add(glow);
+        spot.wallGlow = glow;
+        const tag = makeStaleTag(spot, this.root);
+        spot.staleTag = tag;
+        spot.staleHours = tag.state.hours;
+        if (!this.basementMonitors) this.basementMonitors = [];
+        this.basementMonitors.push(i);
+      }
+
       // Paper stack progress.
       spot.paperInitial = 0.14 + ((i * 7) % 6) * 0.045;
       spot.paperProgress = spot.paperInitial;
@@ -613,6 +705,49 @@ export class PropSystem {
       screen.mesh.position.set(body.position.x + this.tmpPos.x, body.position.y + this.tmpPos.y, body.position.z + this.tmpPos.z);
       screen.mesh.quaternion.copy(this.tmpQuat);
     }
+  }
+
+  /** Update the hours-since-move tag on a basement desk from the fresh chat data. */
+  updateStaleTag(spot, updated) {
+    if (!spot || !spot.staleTag) return;
+    const hours = staleHoursFrom(updated);
+    spot.staleTag.paint(hours);
+    spot.staleHours = hours;
+  }
+
+  /** Basement monitor facing and wall glow data, for the headless checks. */
+  getBasementMonitors() {
+    const out = [];
+    const indices = this.basementMonitors || [];
+    const normal = new THREE.Vector3();
+    const toWorker = new THREE.Vector3();
+    for (const i of indices) {
+      const spot = this.spots[i];
+      if (!spot || !spot.screen) continue;
+      const monitor = this.bodies.monitor[i].body;
+      normal.set(0, 0, 1).applyQuaternion(spot.screen.mesh.quaternion);
+      toWorker.set(spot.seatX - monitor.position.x, 0, spot.seatZ - monitor.position.z);
+      const len = toWorker.length() || 1;
+      const dot = (normal.x * toWorker.x + normal.y * toWorker.y + normal.z * toWorker.z) / len;
+      out.push({
+        index: i,
+        id: spot.key,
+        title: spot.chat.title,
+        monitor: [monitor.position.x, monitor.position.y, monitor.position.z],
+        screen: [spot.screen.mesh.position.x, spot.screen.mesh.position.y, spot.screen.mesh.position.z],
+        facing: [normal.x, normal.y, normal.z],
+        worker: [spot.seatX, (Number(spot.baseY) || 0) + 1.24, spot.seatZ],
+        dot,
+        wallZ: spot.wallZ,
+        glow: Boolean(spot.wallGlow && spot.wallGlow.visible),
+        glowPos: spot.wallGlow ? [spot.wallGlow.position.x, spot.wallGlow.position.y, spot.wallGlow.position.z] : null,
+        deskSign: Boolean(spot.plate && spot.plate.mesh.visible),
+        hours: spot.staleTag ? spot.staleTag.state.hours : null,
+        staleText: spot.staleTag ? spot.staleTag.state.text : '',
+        floor: spot.floor
+      });
+    }
+    return out;
   }
 
   wakeBody(body) {

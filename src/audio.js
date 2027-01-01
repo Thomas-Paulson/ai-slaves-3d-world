@@ -213,7 +213,10 @@ export class Sfx {
       ? { filter: 340, hum: 50, humGain: 0.011, hum2: 100, hum2Gain: 0.004, airGain: 0.02 }
       : level === 2
         ? { filter: 680, hum: 100, humGain: 0.015, hum2: 200, hum2Gain: 0.004, airGain: 0.026 }
-        : { filter: 540, hum: 55, humGain: 0.019, hum2: 110, hum2Gain: 0.006, airGain: 0.03 };
+        : level === 3
+          // Basement: low cold hum from the boiler and fuse box, damp air.
+          ? { filter: 260, hum: 48, humGain: 0.034, hum2: 96, hum2Gain: 0.011, airGain: 0.02 }
+          : { filter: 540, hum: 55, humGain: 0.019, hum2: 110, hum2Gain: 0.006, airGain: 0.03 };
     const now = this.ctx.currentTime;
     const glide = (param, value) => {
       try { param.setTargetAtTime(value, now, 0.35); } catch { /* ignore */ }
@@ -251,13 +254,21 @@ export class Sfx {
         } else if (r < 0.4) {
           this.noise({ dur: 0.08, gain: 0.035, freq: 420, type: 'lowpass', q: 0.5 });
         }
+      } else if (level === 3) {
+        // Basement: a pipe drip and a low boiler wobble.
+        if (r < 0.55) {
+          this.tone({ freq: 760 + Math.random() * 120, to: 420, dur: 0.07, type: 'sine', gain: 0.05 });
+          this.noise({ dur: 0.06, gain: 0.03, freq: 280, type: 'lowpass', q: 0.6, delay: 0.08 });
+        } else if (r < 0.7) {
+          this.tone({ freq: 120, to: 104, dur: 0.5, type: 'triangle', gain: 0.03 });
+        }
       } else {
         if (r < 0.4) {
           this.tone({ freq: 170 + Math.random() * 50, to: 120, dur: 0.16, type: 'sine', gain: 0.06 });
           this.tone({ freq: 360, to: 250, dur: 0.1, type: 'sine', gain: 0.025, delay: 0.2 });
         } else if (r < 0.55) {
           this.noise({ dur: 0.32, gain: 0.045, freq: 800, q: 1.1, type: 'bandpass' });
-          this.noise({ dur: 0.24, gain: 0.032, freq: 1400, q: 1.0, type: 'bandpass', delay: 0.3 });
+          this.noise({ dur: 0.24, gain: 0.032, freq: 1400, q: 1.0, type: 'bandpass', delay: 0.2 });
         }
       }
     } catch { /* ignore */ }
