@@ -15,7 +15,7 @@ jobs:
           fetch-depth: 0
       - name: Apply patch
         run: |
-          sed -i 's/f3KYDK5/f2KYDK5/' .upload-tmp/chunk-00
+          sed -i 's/f2KYDK5/f3KYDK5/' .upload-tmp/chunk-00
           cat .upload-tmp/chunk-00 .upload-tmp/chunk-01 .upload-tmp/chunk-02 .upload-tmp/chunk-03 > /tmp/patch.b64
           base64 -d /tmp/patch.b64 | unxz > /tmp/patch.diff
           git apply --whitespace=nowarn /tmp/patch.diff
