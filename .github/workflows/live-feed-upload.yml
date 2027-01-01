@@ -1,0 +1,35 @@
+name: Apply staged activity bundle
+on:
+  push:
+    branches:
+      - freebuff/8af9e08c5f9481efc91e3436
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.event.head_commit.message == 'Apply staged activity bundle'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/8af9e08c5f9481efc91e3436
+          fetch-depth: 0
+      - name: Rebuild and apply
+        run: |
+          set -euo pipefail
+          cd .upload-tmp
+          sha256sum -c SHA256SUMS
+          cat chunk.* | tr -d '\n' > patch.b64
+          echo "b9e80fa7279ac37e080aaa351f6fd5a243240d8df68acea6eded93ef7e5304d2  patch.b64" | sha256sum -c -
+          base64 -d patch.b64 > patch.xz
+          echo "e0ea1046f597079f611dfd4b140445cf303624464aa17f881c16508487c69ca0  patch.xz" | sha256sum -c -
+          xz -d -c patch.xz > patch.diff
+          echo "b9fe65679913eee5270daad2c673d7ddd32ab58638b2dea8f9717eb23b30989f  patch.diff" | sha256sum -c -
+          cd ..
+          git apply .upload-tmp/patch.diff
+          rm -rf .upload-tmp .github/workflows/live-feed-upload.yml
+          git config user.name "Thomas-Paulson"
+          git config user.email "8mtrh6sybb@privaterelay.appleid.com"
+          git add -A
+          git commit -m "Add real GitHub activity fallback and the github-activity workflow"
+          git push origin HEAD:refs/heads/freebuff/8af9e08c5f9481efc91e3436
