@@ -99,7 +99,7 @@ jobs:
                  feedSource: state.feedSource,
                  feedCollectedAt: state.feedCollectedAt,
                  feedRefreshMs: LIVE_FEED_REFRESH_MS,
-PATCH
+          PATCH
           sed -e 's/^          //' /tmp/raw.patch > /tmp/change.patch
           git apply /tmp/change.patch
           git rm -q .github/workflows/hotfix-mainjs.yml
