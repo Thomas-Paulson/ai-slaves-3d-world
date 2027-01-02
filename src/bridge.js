@@ -359,3 +359,9 @@ export async function sendNote({ chatId, text }) {
     return { ok: false, error: 'The bridge is not running. Start it with: npm start' };
   }
 }
+
+// If a live feed refresh rebuilds the office and lands new rooms or desks on the player on an
+// upper floor, free the player with a small rescue helper. Loaded only in the browser.
+if (typeof window !== 'undefined') {
+  import('./floor-rescue.js').catch(() => {});
+}
