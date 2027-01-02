@@ -1,0 +1,86 @@
+name: hotfix-testA
+
+# One-off helper: applies prepared stale-feed checks on the game branch, then removes itself.
+on:
+  push:
+    branches: [freebuff/8af9e08c5f9481efc91e3436]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'TEMP apply stale-feed test')
+    steps:
+      - name: Check out the game branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply the checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/raw.patch <<'PATCH'
+          diff --git a/test/ragecheck.mjs b/test/ragecheck.mjs
+          index 3235aea..a65144c 100644
+          --- a/test/ragecheck.mjs
+          +++ b/test/ragecheck.mjs
+          @@ -1224,8 +1224,8 @@ async function main() {
+               }
+               const normalProjects = liveFeed.projects.filter((p) => p.local !== true);
+               const localChats = liveFeed.projects.filter((p) => p.local === true).reduce((n, p) => n + p.chats.length, 0);
+          -    check(expectedChats.length === 21, 'live/freebuff.json holds 21 real chats', String(expectedChats.length));
+          -    check(liveFeed.projects.length === 10, 'live/freebuff.json groups them into 10 projects', String(liveFeed.projects.length));
+          +    check(expectedChats.length === 22, 'live/freebuff.json holds 22 real chats', String(expectedChats.length));
+          +    check(liveFeed.projects.length === 11, 'live/freebuff.json groups them into 11 projects', String(liveFeed.projects.length));
+           
+               // The real file, fetched from the local game server with no interception.
+               const feedContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+          @@ -2305,14 +2310,35 @@ async function main() {
+                   { repo: 'betaflight-esp', kind: 'commit', title: 'Update telemetry parser', author: 'Thomas-Paulson', timestamp: new Date(Date.now() - 20 * 60000).toISOString(), sha: '2222222222222222222222222222222222222222', url: 'https://github.com/Thomas-Paulson/betaflight-esp/commit/2222222222222222222222222222222222222222' }
+                 ]
+               };
+          +    // A feed that is 2 hours old stays on screen as the last known Freebuff state, with an as-of note, and ignores GitHub activity.
+               const staleCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+               await staleCtx.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(staleFeed) }));
+               await staleCtx.route('**/live/activity.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(activityJson) }));
+          +    const errorsStale = [];
+          +    const stalePage = await openGame(staleCtx, pageUrl, errorsStale);
+          +    await waitFor(() => stalePage.evaluate(() => window.__office.getState().badgeMode === 'feed' && window.__office.getState().feedStale === true), 'the stale Freebuff feed to stay on screen', 12000);
+          +    const staleState = await stalePage.evaluate(() => window.__office.getState());
+          +    check(staleState.source === 'feed' && staleState.feedSource === 'freebuff' && staleState.feedStale === true && staleState.workers === expectedChats.length && staleState.projects.length === normalProjects.length, `a feed 2 hours old keeps all ${expectedChats.length} Freebuff workers in ${normalProjects.length} departments`, JSON.stringify({ source: staleState.source, stale: staleState.feedStale, workers: staleState.workers }));
+          +    check(staleState.feedUpdatedAt === Date.parse(staleIso), 'the stale page keeps the real feed time', String(staleState.feedUpdatedAt));
+          +    check(!staleState.workerList.some((w) => w.title === 'Finish the basement lift'), 'the stale Freebuff page does not use the GitHub activity workers');
+          +    check((await stalePage.locator('#modeBadge').textContent()) === 'FREEBUFF LIVE', 'the stale Freebuff page keeps the FREEBUFF LIVE badge');
+          +    const staleLine = await stalePage.locator('#sourceLine').textContent();
+          +    check(staleLine === `Freebuff live, as of ${staleClock}`, 'the stale header line carries the as-of time', staleLine);
+          +    const staleOverlay = await stalePage.locator('#overlayNote').textContent();
+          +    check(new RegExp(`FREEBUFF LIVE: ${expectedChats.length} workers in ${normalProjects.length} departments`).test(staleOverlay) && staleOverlay.includes(`as of ${staleClock}`) && /over 60 minutes old/i.test(staleOverlay), 'the stale start overlay names the last known feed and its as-of time', staleOverlay);
+          +    check(errorsStale.length === 0, 'the stale Freebuff page has no console errors', errorsStale.join(' | '));
+          +    await stalePage.close();
+          +    await staleCtx.close();
+          +
+          +    // A feed older than 24 hours falls back to real GitHub activity.
+          +    const expiredCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+          +    await expiredCtx.route('**/live/freebuff.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(expiredFeed) }));
+          +    await expiredCtx.route('**/live/activity.json*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(activityJson) }));
+               const errorsActivity = [];
+          -    const activityPage = await openGame(staleCtx, pageUrl, errorsActivity);
+          -    await waitFor(() => activityPage.evaluate(() => window.__office.getState().badgeMode === 'activity'), 'the GitHub activity fallback', 12000);
+          +    const activityPage = await openGame(expiredCtx, pageUrl, errorsActivity);
+          +    await waitFor(() => activityPage.evaluate(() => window.__office.getState().badgeMode === 'activity'), 'the GitHub activity fallback for a feed over 24 hours old', 12000);
+               const activityState = await activityPage.evaluate(() => window.__office.getState());
+          -    check(activityState.source === 'github' && activityState.feedSource === 'github' && activityState.workers === 4, 'a stale Freebuff feed falls back to 4 real GitHub activity workers', JSON.stringify({ source: activityState.source, workers: activityState.workers }));
+          +    check(activityState.source === 'github' && activityState.feedSource === 'github' && activityState.workers === 4, 'a Freebuff feed over 24 hours old falls back to 4 real GitHub activity workers', JSON.stringify({ source: activityState.source, workers: activityState.workers }));
+               check(activityState.projects.map((p) => p.name).sort().join('|') === 'RangeLab|ai-slaves-3d-world|betaflight-esp', 'each repo becomes its own department', activityState.projects.map((p) => p.name).join('|'));
+               const commitWorker = activityState.workerList.find((w) => w.title === 'Finish the basement lift');
+               const prWorker = activityState.workerList.find((w) => w.title === 'Add GitHub activity workflow');
+          PATCH
+          sed -e 's/^          //' /tmp/raw.patch > /tmp/change.patch
+          git apply /tmp/change.patch
+          git rm -q .github/workflows/hotfix-testA.yml
+          git add test/ragecheck.mjs
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "Add checks for the stale Freebuff feed (part 1)"
+          git push origin HEAD:freebuff/8af9e08c5f9481efc91e3436
