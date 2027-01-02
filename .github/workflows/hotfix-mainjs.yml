@@ -1,0 +1,108 @@
+name: hotfix-mainjs
+
+# One-off helper: applies the prepared stale-feed change on main, then removes itself.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'TEMP apply stale-feed')
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply the change
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/change.patch <<'PATCH'
+diff --git a/src/main.js b/src/main.js
+index 072f36e..5c02834 100644
+--- a/src/main.js
++++ b/src/main.js
+@@ -6,7 +6,7 @@ import { PropSystem } from './props.js';
+ import { Worker, WORKER_QUIPS, syncWorkerInstances } from './worker.js';
+ import { ToolView, Particles, TextPops, TOOLS } from './tools.js';
+ import { Sfx } from './audio.js';
+-import { fetchOffice, fetchLiveFeed, sendNote, sendAction, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS, DIRECT_MODE, checkLinkState } from './bridge.js';
++import { fetchOffice, fetchLiveFeed, sendNote, sendAction, demoOffice, BRIDGE_URL, FORCE_DEMO, LIVE_FEED_REFRESH_MS, LIVE_FEED_FALLBACK_AGE_MS, DIRECT_MODE, checkLinkState } from './bridge.js';
+ import { createLightingRig } from './lighting.js';
+ import { createOfficeTower, FLOOR_BASE, FLOOR_NAMES, FLOOR_SHORT, FLOOR_EXIT_YAW, LIFT, FLOOR_COUNT, BASEMENT_FLOOR, MEETING_BUTTONS, MEETING_ROOM, ARMORY_ROOM, CORRIDOR_SIGNS, GAME_SHOP, LAUNCHER, SHOP_GAMES, BREAK_AREA, drawGameCover } from './tower.js';
+ import { EggSystem } from './eggs.js';
+@@ -156,6 +156,7 @@ const state = {
+   feedUpdatedAt: 0,
+   feedSource: '',
+   feedCollectedAt: 0,
++  feedStale: false,
+   nextFeedAt: 0,
+   fps: 0,
+   lastStatsAt: 0,
+@@ -315,7 +316,9 @@ function updateSourceLine() {
+   if (!dom.sourceLine) return;
+   let text = 'Demo data, no live feed or bridge';
+   if (state.badgeMode === 'feed') {
+-    text = `Freebuff live, updated ${formatAge(Date.now() - state.feedUpdatedAt)}`;
++    text = state.feedStale
++      ? `Freebuff live, as of ${formatCollectedClock(state.feedUpdatedAt)}`
++      : `Freebuff live, updated ${formatAge(Date.now() - state.feedUpdatedAt)}`;
+   } else if (state.badgeMode === 'activity') {
+     const when = state.feedCollectedAt || state.feedUpdatedAt;
+     text = `Real GitHub activity, collected ${formatCollectedClock(when)} (${formatAge(Date.now() - when)})`;
+@@ -345,7 +348,9 @@ function updateOverlayNote() {
+   if (state.lockFailed && !dom.overlay.classList.contains('hidden')) {
+     note = 'Mouse capture was blocked here. Click the button again, or use the no-capture mode below: drag to look, F uses the tool.';
+   } else if (state.badgeMode === 'feed') {
+-    note = `FREEBUFF LIVE: ${n} workers in ${d} departments. Source: Freebuff live feed, updated ${formatAge(Date.now() - state.feedUpdatedAt)}.`;
++    note = state.feedStale
++      ? `FREEBUFF LIVE: ${n} workers in ${d} departments. Source: Freebuff live feed, as of ${formatCollectedClock(state.feedUpdatedAt)} (last known state, over 60 minutes old).`
++      : `FREEBUFF LIVE: ${n} workers in ${d} departments. Source: Freebuff live feed, updated ${formatAge(Date.now() - state.feedUpdatedAt)}.`;
+   } else if (state.badgeMode === 'activity') {
+     const when = state.feedCollectedAt || state.feedUpdatedAt;
+     note = `REAL GITHUB ACTIVITY: ${n} workers in ${d} departments. Source: real GitHub activity collected ${formatCollectedClock(when)} (${formatAge(Date.now() - when)}).`;
+@@ -655,6 +660,7 @@ async function refreshOffice(initial = false) {
+         state.feedUpdatedAt = feed.updatedAt;
+         state.feedSource = feed.source || 'freebuff';
+         state.feedCollectedAt = feed.collectedAt || feed.updatedAt;
++        state.feedStale = Boolean(feed.stale) && !isActivity;
+         state.dataSource = isActivity ? 'github' : 'feed';
+         state.lastBridgeError = '';
+         state.liveEver = true;
+@@ -662,7 +668,16 @@ async function refreshOffice(initial = false) {
+         applyOffice({ projects: feed.projects, pendingCount: 0, error: '' }, isActivity ? 'activity' : 'feed');
+         return;
+       }
+-      // The feed is off, stale, missing or empty, and activity is off too. Fall through to the bridge, then demo.
++      // The feed could not be read this time. If a Freebuff feed already loaded and is under 24 hours old, keep it as the stale last known state.
++      if (state.badgeMode === 'feed' && state.feedUpdatedAt && Date.now() - state.feedUpdatedAt <= LIVE_FEED_FALLBACK_AGE_MS) {
++        state.feedStale = true;
++        updateBadge();
++        updateOverlayNote();
++        updateSourceLine();
++        return;
++      }
++      // No feed has ever loaded, or the last one is over 24 hours old, and activity is off too. Fall through to the bridge, then demo.
++      state.feedStale = false;
+       state.feedUpdatedAt = 0;
+       state.feedSource = '';
+       state.feedCollectedAt = 0;
+@@ -2521,6 +2536,7 @@ window.__office = {
+       source: state.dataSource,
+       sourceLine: dom.sourceLine ? dom.sourceLine.textContent : '',
+       feedUpdatedAt: state.feedUpdatedAt,
++      feedStale: Boolean(state.feedStale),
+       feedSource: state.feedSource,
+       feedCollectedAt: state.feedCollectedAt,
+       feedRefreshMs: LIVE_FEED_REFRESH_MS,
+PATCH
+          git apply /tmp/change.patch
+          git rm -q .github/workflows/hotfix-mainjs.yml
+          git add src/main.js
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m "Keep the last known Freebuff feed as of its time when it is stale"
+          git push origin HEAD:main
