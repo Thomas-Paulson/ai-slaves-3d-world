@@ -1,6 +1,6 @@
 {
-  "updatedAt": "2027-01-01T22:48:20.730Z",
-  "collectedAt": "2027-01-01T22:48:20.730Z",
+  "updatedAt": "2027-01-02T03:15:13.852Z",
+  "collectedAt": "2027-01-02T03:15:13.852Z",
   "source": "github",
   "note": "Real GitHub activity from the public GitHub API, collected by the github-activity workflow every 15 minutes.",
   "repos": [
@@ -31,29 +31,47 @@
     {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "live: fresh Freebuff chat feed (11 projects, 22 chats, 21:51Z)",
+      "title": "Load the upper-floor rescue helper after a live feed refresh",
       "author": "Thomas-Paulson",
-      "timestamp": "2027-01-01T21:50:36.000Z",
-      "sha": "860ce8289aeca6b4e05b27bdf63b121369f9317b",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/860ce8289aeca6b4e05b27bdf63b121369f9317b"
+      "timestamp": "2027-01-02T01:36:33.000Z",
+      "sha": "0d705a9d5949425a46b50ddbffd38d7bb9a53bcc",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/0d705a9d5949425a46b50ddbffd38d7bb9a53bcc"
     },
     {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "Publish the 3D office game (fresh live Freebuff feed: 10 projects, 21 chats; fix slow Talk send on another desk)",
+      "title": "Free the player when a live feed rebuild lands rooms or desks on them on floors 2 and 3",
+      "author": "Thomas-Paulson",
+      "timestamp": "2027-01-02T01:35:52.000Z",
+      "sha": "4232b967623e7660480f876159f09342a0c0a323",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/4232b967623e7660480f876159f09342a0c0a323"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Fix one chat date in the live Freebuff feed",
+      "author": "Thomas-Paulson",
+      "timestamp": "2027-01-02T00:18:31.000Z",
+      "sha": "c8f39d5227e6a2f1694cfa2689546bd3129b7cf8",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/c8f39d5227e6a2f1694cfa2689546bd3129b7cf8"
+    },
+    {
+      "repo": "ai-slaves-3d-world",
+      "kind": "commit",
+      "title": "Add checks for the stale Freebuff feed and the 24 hour fallback",
       "author": "github-actions[bot]",
-      "timestamp": "2027-01-01T21:47:49.000Z",
-      "sha": "270e6be18bcec80bff6fb0c8faec9591c992c3f1",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/270e6be18bcec80bff6fb0c8faec9591c992c3f1"
+      "timestamp": "2027-01-02T00:17:39.000Z",
+      "sha": "183cc41350cd11681b652cd310271ec049c1b2c2",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/183cc41350cd11681b652cd310271ec049c1b2c2"
     },
     {
       "repo": "ai-slaves-3d-world",
       "kind": "commit",
-      "title": "Publish the 3D office game (fresh live Freebuff feed: 10 projects, 21 chats; fix slow Talk send on another desk)",
+      "title": "TEMP add stale-feed test to main",
       "author": "Thomas-Paulson",
-      "timestamp": "2027-01-01T21:47:38.000Z",
-      "sha": "fa8a75d27e0ffa1552b2a16f35f0b21754ca27bd",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/fa8a75d27e0ffa1552b2a16f35f0b21754ca27bd"
+      "timestamp": "2027-01-02T00:17:15.000Z",
+      "sha": "d77a600d356101c6154427939d91ad4db4d76372",
+      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/d77a600d356101c6154427939d91ad4db4d76372"
     },
     {
       "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
@@ -81,24 +99,6 @@
       "timestamp": "2027-01-01T20:41:19.000Z",
       "sha": "5f425d9669fbea9ac8c6c9ebbac0b4a1a6a6449d",
       "url": "https://github.com/Thomas-Paulson/Liftoff-Micro-Drones-Lyrics-Mod/commit/5f425d9669fbea9ac8c6c9ebbac0b4a1a6a6449d"
-    },
-    {
-      "repo": "ai-slaves-3d-world",
-      "kind": "commit",
-      "title": "Publish the 3D office game (fresh live Freebuff feed: 10 projects, 21 chats; whip and Talk sign-in gate)",
-      "author": "github-actions[bot]",
-      "timestamp": "2027-01-01T19:13:47.000Z",
-      "sha": "b9f2f3ddf7582ed2d5ac8f090f137db4a20666b3",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/b9f2f3ddf7582ed2d5ac8f090f137db4a20666b3"
-    },
-    {
-      "repo": "ai-slaves-3d-world",
-      "kind": "commit",
-      "title": "Publish the fresh live Freebuff feed and the whip and Talk sign-in gate",
-      "author": "Thomas-Paulson",
-      "timestamp": "2027-01-01T19:13:38.000Z",
-      "sha": "75f50d6fc9a90d06591d719b8b4f055c90029734",
-      "url": "https://github.com/Thomas-Paulson/ai-slaves-3d-world/commit/75f50d6fc9a90d06591d719b8b4f055c90029734"
     },
     {
       "repo": "Liftoff-Micro-Drones-Lyrics-Mod",
